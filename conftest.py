@@ -7,7 +7,12 @@ pip-установка может не экспонировать top-level мо
 
 import os
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
+
+# Тесты никогда не должны трогать настоящий ~/.jobber: пути вычисляются при импорте модулей,
+# поэтому подменяем JOBBER_HOME до любого импорта.
+os.environ["JOBBER_HOME"] = tempfile.mkdtemp(prefix="jobber-test-")

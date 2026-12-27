@@ -22,6 +22,11 @@
 - Первый логин интерактивный (код из Telegram + пароль 2FA при наличии).
 - Курсор диалога = `min_id`/`message_id` последнего обработанного сообщения.
 
+- Обход инкрементальный: `dialog.top_id` против курсора, неизменённые чаты не открываются.
+- С курсором сообщения идут от старых к новым, без курсора от новых к старым.
+- `connect()` не спрашивает код: интерактивный вход только `connect(interactive=True)`.
+- Личные диалоги читаются только при `include_private: true`.
+
 **Статус:** ✅ реализовано. `TelethonBackend` — интеграция (без юнит-тестов); логика `TelegramSource`
 и `mapping` покрыта на фейках: `tests/test_telegram_source.py`, `test_telegram_mapping.py`,
 `test_contact_extraction.py`. Первый логин: `python -m sources.telegram login`.

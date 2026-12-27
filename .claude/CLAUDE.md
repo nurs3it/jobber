@@ -4,9 +4,9 @@
 
 **Структура.**
 - `commands/` — slash-команды (`.md` с описанием и шагами):
-  `onboard`, `scan`, `digest`, `cover`, `profile-edit`, `sources`, `seen-reset`.
+  `jobs`, `onboard`, `scan`, `digest`, `cover`, `profile-edit`, `sources`, `seen-reset`.
 - `agents/` — субагенты (напр. `matcher.md` — оценка вакансий под профиль).
-- `docs/` — `setup.md`, `architecture.md`, `adding-a-source.md`, `runbook.md`, `security.md`, `troubleshooting.md`.
+- `docs/` — `setup.md`, `architecture.md`, `adding-a-source.md`, `runbook.md`, `security.md`, `troubleshooting.md`, `second-mac.md`.
 
 **Как работать/расширять.**
 - Команда = понятный сценарий из шагов, опирающийся на MCP-инструменты `mcp_server/` и правила.

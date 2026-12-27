@@ -8,6 +8,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 echo "==> Jobber install (dir: $ROOT)"
+unset PYTHONPATH PYTHONHOME  # пустой элемент PYTHONPATH означает текущую папку
 
 # --- 1. Python окружение (uv предпочтительно, иначе venv) ---
 if command -v uv >/dev/null 2>&1; then

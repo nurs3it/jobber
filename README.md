@@ -8,7 +8,7 @@
 
 - **Минимум времени.** Настройка один раз (`/onboard`), дальше `/scan` или дайджест по расписанию.
 - **Read-only.** Ничего не отправляется автоматически. Сопроводительные — только черновики под ревью.
-- **Provider-agnostic.** Telegram сейчас; LinkedIn и веб-доски — заложены на будущее.
+- **Provider-agnostic.** Telegram, доски вакансий и письма LinkedIn через один интерфейс.
 
 > Почему не HeadHunter: соискательский API закрыт с 15.12.2025. Источник — Telegram (user-session, MTProto).
 
@@ -33,6 +33,19 @@ jobber setup                           # venv, зависимости, реги�
 /scan         # разовый проход по диалогам и архиву
 /digest       # дайджест в Obsidian + отчёт в чат
 ```
+
+## Автосбор без LLM, инбокс и админка
+
+```bash
+jobber collector on      # сбор по расписанию (macOS): Telegram каждые 5 минут, сайты реже
+jobber admin             # настройки, резюме, вакансии: откройте напечатанную ссылку с токеном
+jobber inbox list        # новые вакансии (JSON)
+```
+
+Разбор в Claude Code: `/jobs` (или `/jobs <ssh-хост>` для другого Mac). Источники кроме Telegram:
+hirehi.ru, Хабр Карьера, geekjob, djinni, Himalayas, We Work Remotely, Remote OK, Remotive
+(выключен), письма LinkedIn Job Alerts (выключены). Установка на всегда включённый Mac:
+[`.claude/docs/second-mac.md`](.claude/docs/second-mac.md). Изменения: [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Команды CLI
 

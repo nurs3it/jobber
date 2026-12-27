@@ -64,6 +64,11 @@ class TelegramSource:
             self._config.get("sources", {}).get("telegram", {}).get("request_page_size", 100)
         )
 
+    @property
+    def requests(self) -> int:
+        """Сколько запросов к API сделано в этой сессии."""
+        return getattr(self._backend, "requests", 0)
+
     async def _sleep(self, seconds: float) -> None:
         result = self._sleeper(seconds)
         if asyncio.iscoroutine(result):
@@ -88,6 +93,9 @@ class TelegramSource:
     ) -> AsyncIterator[RawMessage]:
         """Новые сообщения с cursor (min_id).
 
+        С курсором backend отдаёт сообщения от старых к новым (чтобы сохранять порциями),
+        без курсора — от новых к старым.
+
         - ``since`` — нижняя граница по дате: Telethon отдаёт сообщения от новых к старым,
           поэтому на первом сообщении старше ``since`` перебор обрывается (``break``). Это
           останавливает и backend-генератор (новые страницы не запрашиваются), благодаря чему
@@ -101,7 +109,9 @@ class TelegramSource:
         async for raw in self._backend.iter_messages(int(dialog.id), min_id):
             msg = mapping.map_message(raw, dialog)
             if since is not None and msg.date < since:
-                break
+                if min_id is None:
+                    break
+                continue
             if i % page_size == 0:
                 await self._sleep(self._delay)
             i += 1

@@ -29,8 +29,10 @@ core/              Ядро. НЕ знает о Telegram. Интерфейс Job
 ingest/            Импорт CV из pdf/docx/img → profile/cv.md.
 sources/
   telegram/        Полная реализация (Telethon, user session). Маппинг сообщений + извлечение контакта.
-  linkedin/        Заглушка по интерфейсу (Фаза 7).
-  webboards/       Заглушка по интерфейсу (Фаза 7).
+  web/             Доски вакансий: RSS, API и публичные страницы.
+  linkedin/        Письма LinkedIn Job Alerts по IMAP (только чтение).
+  webboards/       Старая заглушка, не используется.
+service/           Сбор без LLM: collector, CLI (python -m service), launchd, админка.
 registry.py        Реестр источников, вкл/выкл через config.yaml.
 pipeline.py        Оркестратор: collect_candidates / run_scan / run_digest (DI, тестируется на фейках).
 matching/          Предфильтр (regex/keywords) + LLM-классификация/скоринг по профилю.
@@ -125,5 +127,7 @@ Slash-команды (в Claude Code, см. `.claude/commands/`):
 - [x] **Фаза 7** — заглушки `linkedin`/`webboards` по интерфейсу (read-only, `adding-a-source.md`).
 
 Все фазы реализованы. Тесты: `python -m pytest tests/` (84 passed, 1 skip — OCR без tesseract). Линт: `ruff check .`.
+
+- [x] **1.1.0** — инкрементальный сбор по расписанию, инбокс, доски вакансий, админка, `/jobs`.
 
 Документация: `README.md` · `.claude/docs/{setup,architecture,adding-a-source,runbook,security,troubleshooting}.md`.

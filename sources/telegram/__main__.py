@@ -12,6 +12,7 @@ import asyncio
 import sys
 
 from core.config import load_config, load_secrets
+from service.collector import lock
 from sources.telegram.client import TelethonBackend
 
 
@@ -22,14 +23,12 @@ async def _login() -> int:
         print("Нет TG_API_ID/TG_API_HASH в .env. Заполните их (my.telegram.org).", file=sys.stderr)
         return 1
     backend = TelethonBackend(config, secrets)
-    await backend.connect()
-    # Проверим, что сессия рабочая: посчитаем пару диалогов.
-    count = 0
-    async for _ in backend.iter_dialogs(include_archived=False):
-        count += 1
-        if count >= 1:
+    with lock():
+        await backend.connect(interactive=True)
+        # Проверим, что сессия рабочая: прочитаем один диалог.
+        async for _ in backend.iter_dialogs(include_archived=False):
             break
-    await backend.close()
+        await backend.close()
     print("✅ Логин успешен, сессия создана. Telegram доступен. Дальше: /scan")
     return 0
 

@@ -23,10 +23,66 @@ CONFIG_PATH = config_path()
 
 
 def load_config(path: Path | None = None) -> dict[str, Any]:
-    """Прочитать config.yaml в dict (из JOBBER_HOME, иначе упакованный дефолт)."""
+    """Прочитать config.yaml (из JOBBER_HOME) поверх упакованных дефолтов.
+
+    Слияние по ключам: config.yaml от старой версии получает новые настройки сам.
+    Списки и значения пользователя заменяют дефолтные целиком.
+    """
     path = path or config_path()
+    default = PACKAGE_ROOT / "config.yaml"
+    user = _read_yaml(path)
+    if Path(path).resolve() == default.resolve():
+        return user
+    return _merge(_read_yaml(default), user)
+
+
+def _read_yaml(path: Path) -> dict[str, Any]:
     with open(path, encoding="utf-8") as f:
         return yaml.safe_load(f) or {}
+
+
+def _merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+    out = dict(base)
+    for key, value in over.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
+def save_config(updates: dict[str, Any], path: Path | None = None) -> Path:
+    """Записать значения по путям вида ``sources.telegram.enabled``.
+
+    Комментарии и порядок сохраняются (ruamel.yaml). Запись атомарная, прежний файл
+    остаётся рядом как config.yaml.bak.
+    """
+    from ruamel.yaml import YAML
+
+    path = Path(path) if path is not None else jobber_home() / "config.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    source = path if path.exists() else PACKAGE_ROOT / "config.yaml"
+    rt = YAML()
+    rt.preserve_quotes = True
+    rt.width = 4096
+    rt.indent(mapping=2, sequence=4, offset=2)
+    with open(source, encoding="utf-8") as f:
+        doc = rt.load(f) or {}
+    for dotted, value in updates.items():
+        node = doc
+        *parents, leaf = dotted.split(".")
+        for key in parents:
+            if not isinstance(node.get(key), dict):
+                node[key] = {}
+            node = node[key]
+        node[leaf] = value
+    if path.exists():
+        path.with_name(path.name + ".bak").write_bytes(path.read_bytes())
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        rt.dump(doc, f)
+    tmp.replace(path)
+    return path
 
 
 def load_secrets() -> dict[str, str | None]:
@@ -50,6 +106,8 @@ def update_env(updates: dict[str, str], path: Path | None = None) -> Path:
     ⚠️ Значения — секреты. Не логировать содержимое и не печатать в чат.
     """
     path = Path(path) if path is not None else jobber_home() / ".env"
+    if any("\n" in v or "\r" in v for v in updates.values()):
+        raise ValueError("значение секрета не может содержать перенос строки")
     path.parent.mkdir(parents=True, exist_ok=True)
     remaining = dict(updates)
 
@@ -70,7 +128,9 @@ def update_env(updates: dict[str, str], path: Path | None = None) -> Path:
     for key, value in remaining.items():
         out.append(f"{key}={value}")
 
+    path.touch(mode=0o600, exist_ok=True)
     path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    path.chmod(0o600)
     return path
 
 

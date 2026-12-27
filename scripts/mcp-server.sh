@@ -8,4 +8,7 @@ if [ -f .venv/bin/activate ]; then
   # shellcheck disable=SC1091
   source .venv/bin/activate
 fi
-exec python -m mcp_server
+# -P и свой PYTHONPATH: модули не должны подхватываться из текущей папки.
+export PYTHONPATH="$ROOT"
+unset PYTHONHOME
+exec python -P -m mcp_server

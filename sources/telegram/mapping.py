@@ -37,7 +37,24 @@ def map_dialog(tg_dialog: Any) -> Dialog:
         kind=_dialog_kind(tg_dialog),
         username=getattr(entity, "username", None),
         archived=bool(getattr(tg_dialog, "archived", False)),
+        top_id=_top_id(tg_dialog),
+        last_date=getattr(tg_dialog, "date", None),
     )
+
+
+def _top_id(tg_dialog: Any) -> str | None:
+    """id последнего сообщения из самого списка диалогов, без запроса истории."""
+    top = getattr(getattr(tg_dialog, "dialog", None), "top_message", None)
+    return str(top) if top else None
+
+
+def _urls(tg_message: Any) -> list[str]:
+    """Ссылки, спрятанные в тексте и кнопках («Откликнуться»)."""
+    found = [e.url for e in getattr(tg_message, "entities", None) or []
+             if getattr(e, "url", None)]
+    for row in getattr(getattr(tg_message, "reply_markup", None), "rows", None) or []:
+        found += [b.url for b in row.buttons if getattr(b, "url", None)]
+    return found
 
 
 def _message_link(dialog: Dialog, message_id: str) -> str | None:
@@ -75,6 +92,7 @@ def map_message(tg_message: Any, dialog: Dialog) -> RawMessage:
         text=text,
         sender=sender_username,
         link=_message_link(dialog, message_id),
+        urls=_urls(tg_message),
     )
 
 
