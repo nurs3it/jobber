@@ -5,24 +5,85 @@
 # ============================================================
 
 # --- Источники вакансий ---
-# Provider-agnostic: ядро не знает о Telegram. Включай/выключай источники тут.
+# Каждый источник включается отдельно и опрашивается со своим интервалом (минуты).
 sources:
   telegram:
     enabled: true
+    interval_minutes: 5
     # Архив Telegram = folder_id 1. Сканируем его тоже.
     include_archived: true
+    # Личные переписки (и боты) не читаются, пока это выключено: только каналы и группы.
+    include_private: false
     # Диалоги, которые никогда не сканируем (по @username, id или названию).
     exclude_dialogs: []
     # Мягкие задержки между запросами к Telegram (анти-flood), секунды.
-    # ВАЖНО: пауза ставится раз в «страницу» (request_page_size сообщений), а НЕ на каждое
-    # сообщение — иначе sleep умножается на сотни сообщений и проход тянется десятки минут.
+    # Пауза ставится раз в «страницу» (request_page_size сообщений).
     delay_between_requests: 0.5
-    # Размер страницы запроса: после скольких сообщений делать паузу анти-flood.
     request_page_size: 100
+  # --- Доски вакансий: только публичные RSS, API и страницы, без входа ---
+  hirehi:
+    enabled: true
+    interval_minutes: 60
+    queries: [frontend]        # разделы hirehi.ru/vacancies/<раздел>
+    max_details: 15            # сколько новых страниц вакансий открывать за проход
+  habr:
+    enabled: true
+    interval_minutes: 60
+    queries: [frontend]        # поисковые запросы RSS career.habr.com
+  geekjob:
+    enabled: true
+    interval_minutes: 120
+  djinni:
+    enabled: true
+    interval_minutes: 120
+    queries: [JavaScript]      # primary_keyword
+  himalayas:
+    enabled: true
+    interval_minutes: 180
+    queries: [react]
+  weworkremotely:
+    enabled: true
+    interval_minutes: 180
+    queries: [remote-front-end-programming-jobs]   # категории RSS
+  remoteok:
+    enabled: true
+    interval_minutes: 180
+  remotive:
+    # Официальный API (просят не чаще 4 раз в сутки), но robots.txt сайта закрывает /api/
+    # для роботов, поэтому по умолчанию выключен.
+    enabled: false
+    interval_minutes: 360
+    queries: [software-dev]
+  # --- LinkedIn: только разбор писем Job Alerts из вашей почты (IMAP, на чтение) ---
   linkedin:
-    enabled: false          # заглушка (Фаза 7)
+    enabled: false
+    interval_minutes: 30
+    imap_host: imap.gmail.com
+    imap_folder: INBOX
+    sender: jobalerts-noreply@linkedin.com
   webboards:
-    enabled: false          # заглушка (Фаза 7)
+    enabled: false             # не используется
+
+# --- Автосбор по расписанию ---
+schedule:
+  enabled: true                # пауза всего автосбора без удаления launchd-агента
+
+# --- Инбокс ---
+inbox:
+  keep_filtered_days: 14       # сколько хранить отсеянные (для проверки фильтра)
+
+# --- Локальная админка (jobber admin), слушает только 127.0.0.1 ---
+admin:
+  port: 8765
+
+# --- О себе (для писем и откликов) ---
+profile:
+  name: ""
+  telegram: ""
+  email: ""
+  phone: ""
+  github: ""
+  linkedin: ""
 
 # --- Глубина первого прохода ---
 # Сколько дней истории просканировать при самом первом запуске (архив + все диалоги).
@@ -34,50 +95,77 @@ first_pass:
   max_messages_per_dialog: 300
 
 # --- Предфильтр (эвристика до LLM, экономит токены) ---
-# Сообщение проходит дальше к LLM, если содержит любое из ключевых слов (регистр игнорируется).
-# Расширяемо. RU + EN.
+# Сообщение из чата проходит, если в нём есть роль или стек И признак найма, и нет стоп-слов,
+# признаков резюме соискателя, исключённых работодателей и гео-ограничений.
+# Для досок вакансий признак найма не нужен, а роль ищется в заголовке и тегах.
 prefilter:
   enabled: true
-  keywords_ru:
+  # Роли и стек: объединяются с filters.roles. Если пусто и там и тут, роль не проверяется.
+  role_keywords: []
+  # Варианты написания роли.
+  synonyms:
+    frontend: [front-end, "front end", фронтенд, фронт-енд, фронтэнд]
+    react: [reactjs, реакт]
+    "vue.js": [vue, vuejs]
+    "next.js": [nextjs]
+    typescript: [тайпскрипт]
+  hire_signals:
     - вакансия
     - вакансии
+    - "#vacancy"
+    - "#job"
+    - "#work"
     - ищем
-    - требуется
-    - в команду
-    - нужен
-    - нужна
     - ищу разработчика
+    - требуется
+    - требуются
+    - в команду
     - открыта позиция
-    - зп
+    - откликнуться
+    - отклик
     - зарплата
+    - вилка
     - оклад
-    - удалённо
-    - удаленно
-    - удаленка
-    - релокация
-    - офер
+    - "з/п"
     - оффер
-    - резюме
-  keywords_en:
-    - vacancy
     - hiring
-    - "we're hiring"
-    - we are hiring
+    - vacancy
     - job opening
     - open position
-    - looking for
+    - we are looking
+    - looking for a
     - join our team
+    - join the team
     - salary
-    - remote
-    - relocation
     - apply
-  # Хэштеги-маркеры (без #, сравниваем как подстроки).
-  hashtags:
-    - вакансия
-    - hiring
-    - job
-    - jobs
-    - вакансии
+  stop_words: []
+  resume_markers:
+    - "#резюме"
+    - "#resume"
+    - "#cv"
+    - "#opentowork"
+    - "#ищуработу"
+    - ищу работу
+    - ищу проект
+    - ищу заказы
+    - ищу позицию
+    - рассматриваю предложения
+    - open to work
+    - looking for a job
+    - looking for new opportunities
+  geo_blockers:
+    - только из рф
+    - только рф
+    - только резиденты рф
+    - гражданство рф
+    - только из россии
+    - us only
+    - usa only
+    - us citizens only
+    - must be based in the us
+    - eu only
+    - только офис
+    - office only
 
 # --- Скоринг релевантности (LLM сопоставляет вакансию с profile/cv.md) ---
 scoring:
@@ -96,6 +184,8 @@ filters:
   salary_min: null          # минимум в валюте резюме или null = не фильтровать
   salary_currency: null     # напр.: "KZT", "USD"
   stop_factors: []          # стоп-факторы: ["стажировка", "1С", "продажи"]
+  excluded_companies: []    # сюда не откликаться (например, текущий работодатель)
+  english: null             # уровень английского: A1, A2, B1, B2, C1, C2
 
 # --- Сопроводительные письма ---
 cover_letter:

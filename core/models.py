@@ -33,6 +33,8 @@ class Dialog(BaseModel):
     kind: DialogKind = DialogKind.unknown
     username: str | None = None      # @username, если есть (для построения ссылок)
     archived: bool = False           # из архива? (Telegram folder_id == 1)
+    top_id: str | None = None        # id последнего сообщения (чтобы не открывать неизменённые)
+    last_date: datetime | None = None
 
 
 class RawMessage(BaseModel):
@@ -47,6 +49,13 @@ class RawMessage(BaseModel):
     link: str | None = None          # прямая ссылка на сообщение, если её можно построить
     dialog_title: str | None = None  # денормализация для дайджеста/кандидатов
     archived: bool = False           # сообщение из архивного диалога?
+    # Ниже заполняют источники, у которых есть структура (доски вакансий), и ссылки из разметки.
+    title: str | None = None
+    company: str | None = None
+    salary: str | None = None
+    tags: list[str] = Field(default_factory=list)
+    urls: list[str] = Field(default_factory=list)
+    needs_click: bool = False        # контакты открываются только кликом на сайте
 
 
 class Contact(BaseModel):

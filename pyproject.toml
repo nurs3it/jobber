@@ -1,6 +1,6 @@
 [project]
 name = "jobber"
-version = "1.0.3"
+version = "1.1.0"
 description = "Локальный персональный ассистент поиска работы по Telegram (provider-agnostic)"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -18,7 +18,14 @@ dependencies = [
     "python-docx>=1.1",      # парсинг DOCX
     "Pillow>=10.3",          # работа с изображениями (для OCR-fallback)
     # MCP-сервер (stdio) для подключения к Claude Code.
-    "mcp>=1.2",
+    # mcp 2.x переименовал FastMCP, поэтому держимся 1.x. С ним приходят starlette, uvicorn
+    # и python-multipart, на них работает локальная админка.
+    "mcp>=1.2,<2",
+    "starlette>=0.40",
+    "uvicorn>=0.30",
+    "python-multipart>=0.0.9",
+    # Запись config.yaml из админки с сохранением комментариев.
+    "ruamel.yaml>=0.18",
 ]
 
 [project.optional-dependencies]
@@ -44,12 +51,16 @@ pythonpath = ["."]
 line-length = 100
 target-version = "py311"
 
+[tool.ruff.lint]
+# Набор зафиксирован явно: новые версии ruff расширяют набор по умолчанию и ломают CI.
+select = ["E4", "E7", "E9", "F"]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["core", "ingest", "sources", "matching", "cover", "digest", "storage", "mcp_server"]
+packages = ["core", "ingest", "sources", "matching", "cover", "digest", "storage", "mcp_server", "service"]
 
 # Top-level модули (не пакеты) — нужны mcp_server/тестам.
 [tool.hatch.build.targets.wheel.force-include]
