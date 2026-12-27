@@ -6,9 +6,12 @@ import json
 import os
 import plistlib
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 from service import cli, launchd
 from storage.inbox import Inbox
@@ -50,10 +53,14 @@ def test_protected_folders(tmp_path):
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_planted_module_in_cwd_is_not_executed(tmp_path):
-    """CWE-427: запуск из чужой папки не должен выполнить лежащий там service.py."""
-    for name in ("service.py", "mcp_server.py"):
+def _planted(tmp_path):
+    for name in ("service.py", "mcp_server.py", "pip.py", "venv.py"):
         (tmp_path / name).write_text('open("PWNED", "w").close()\n', encoding="utf-8")
+
+
+def test_planted_module_in_cwd_is_not_executed(tmp_path):
+    """CWE-427: запуск из чужой папки не должен выполнить лежащие там модули."""
+    _planted(tmp_path)
     env = {**os.environ, "PYTHONPATH": str(ROOT)}
     result = subprocess.run([sys.executable, "-P", "-m", "service", "--help"], cwd=tmp_path,
                             env=env, capture_output=True, text=True, check=False, timeout=30)
@@ -61,12 +68,38 @@ def test_planted_module_in_cwd_is_not_executed(tmp_path):
     assert not (tmp_path / "PWNED").exists()
 
 
+@pytest.mark.skipif(not shutil.which("node"), reason="нужен node")
+def test_node_cli_ignores_inherited_pythonpath(tmp_path):
+    """Пустой и относительный элемент PYTHONPATH не должен доходить до Python."""
+    _planted(tmp_path)
+    script = (
+        "const src = require('fs').readFileSync(process.argv[1], 'utf8');"
+        "const body = src.slice(src.indexOf('function pythonCall'), src.indexOf('function findPython'));"
+        "const run = (cmd, a, o) => require('child_process')"
+        ".spawnSync(cmd, a, {...o, stdio: 'inherit'}).status;"
+        "const capture = () => null;"
+        "const api = new Function('run', 'capture', 'HOME', 'PKG_ROOT', body + 'return runPython;')"
+        "(run, capture, process.argv[2], process.argv[3]);"
+        "const py = process.argv[4];"
+        "api(py, ['-m', 'pip', '--version']);"  # pip может не стоять: важно, что не наш pip.py
+        "process.exit(api(py, ['-m', 'venv', '-h'])"
+        " || api(py, ['-m', 'service', '--help'], { pkg: true }));")
+    env = {**os.environ, "PYTHONPATH": f":.{os.pathsep}relative"}
+    result = subprocess.run(
+        ["node", "-e", script, str(ROOT / "bin" / "jobber.js"), str(tmp_path / "home"),
+         str(ROOT), sys.executable],
+        cwd=tmp_path, env=env, capture_output=True, text=True, check=False, timeout=60)
+    assert not (tmp_path / "PWNED").exists()
+    assert "collect" in result.stdout, result.stderr
+
+
 def test_launchers_use_safe_path():
-    """Каждый запуск модуля идёт с -P, унаследованный PYTHONPATH не подмешивается."""
+    """Python запускается только через помощники, PYTHONPATH не подмешивается."""
     cli_js = (ROOT / "bin" / "jobber.js").read_text(encoding="utf-8")
     shell = (ROOT / "scripts" / "mcp-server.sh").read_text(encoding="utf-8")
+    assert not re.search(r"(?<![A-Za-z])(run|capture)\((py|cand|VENV_PY), (?!\.\.\.)", cli_js)
     for line in cli_js.splitlines():
-        if ("VENV_PY" in line or "run(py" in line) and re.search(r"'-[mc]'| -m ", line):
-            assert "'-P'" in line or " -P -m " in line, line
+        if "exec \"${VENV_PY}\"" in line:
+            assert " -P -m " in line, line
     assert "process.env.PYTHONPATH" not in cli_js and "$PYTHONPATH" not in cli_js + shell
     assert "python -P -m mcp_server" in shell

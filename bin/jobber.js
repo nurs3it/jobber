@@ -89,10 +89,27 @@ function ask(question) {
 }
 
 // --- Python ---
+// Все запуски идут через runPython/capturePython. Унаследованный PYTHONPATH отбрасывается: пустой
+// или относительный элемент означает текущую папку, и чужой pip.py или service.py из неё выполнится.
+// С pkg=true виден только пакет (абсолютный PKG_ROOT), без него Python изолирован флагом -I.
+function pythonCall(args, pkg, opts) {
+  const env = Object.assign({}, process.env, opts.env);
+  delete env.PYTHONPATH;
+  delete env.PYTHONHOME;
+  if (pkg) Object.assign(env, { JOBBER_HOME: HOME, PYTHONPATH: PKG_ROOT });
+  return [[pkg ? '-P' : '-I', ...args], Object.assign({}, opts, { env })];
+}
+function runPython(py, args, { pkg = false, ...opts } = {}) {
+  return run(py, ...pythonCall(args, pkg, opts));
+}
+function capturePython(py, args) {
+  return capture(py, ...pythonCall(args, false, {}));
+}
+
 function findPython() {
   for (const cand of ['python3.11', 'python3.12', 'python3', 'python']) {
     if (which(cand)) {
-      const v = capture(cand, ['-c', 'import sys;print("%d.%d"%sys.version_info[:2])']);
+      const v = capturePython(cand, ['-c', 'import sys;print("%d.%d"%sys.version_info[:2])']);
       if (v) {
         const [maj, min] = v.split('.').map(Number);
         if (maj === 3 && min >= 11) return cand;
@@ -169,14 +186,14 @@ async function cmdSetup(flags = {}) {
   }
   if (!fs.existsSync(VENV_PY)) {
     info('Создаю виртуальное окружение...');
-    if (!run(py, ['-P', '-m', 'venv', VENV])) { fail('Не удалось создать venv'); process.exit(1); }
+    if (!runPython(py, ['-m', 'venv', VENV])) { fail('Не удалось создать venv'); process.exit(1); }
   }
 
   // 2. Зависимости (editable-установка кода пакета)
   info('Устанавливаю Python-зависимости (это может занять минуту)...');
-  run(VENV_PY, ['-P', '-m', 'pip', 'install', '--quiet', '--upgrade', 'pip']);
+  runPython(VENV_PY, ['-m', 'pip', 'install', '--quiet', '--upgrade', 'pip']);
   const extra = flags.ocr ? '[ocr]' : '';
-  if (!run(VENV_PY, ['-P', '-m', 'pip', 'install', '--quiet', '-e', PKG_ROOT + extra])) {
+  if (!runPython(VENV_PY, ['-m', 'pip', 'install', '--quiet', '-e', PKG_ROOT + extra])) {
     fail('Не удалось установить Python-зависимости');
     process.exit(1);
   }
@@ -244,7 +261,7 @@ function installCliWrapper() {
 // Команды Python-части: jobber collect | bench | inbox | state | profile | admin | collector.
 function cmdService(args) {
   requireVenv();
-  process.exit(run(VENV_PY, ['-P', '-m', 'service', ...args], { env: venvEnv() }) ? 0 : 1);
+  process.exit(runPython(VENV_PY, ['-m', 'service', ...args], { pkg: true }) ? 0 : 1);
 }
 
 function installClaudeAssets() {
@@ -358,7 +375,7 @@ async function cmdRemove(flags) {
 
   // агент автосбора — пока venv ещё есть
   if (process.platform === 'darwin' && fs.existsSync(VENV_PY)) {
-    run(VENV_PY, ['-P', '-m', 'service', 'scheduler', 'off'], { env: venvEnv(), stdio: 'ignore' });
+    runPython(VENV_PY, ['-m', 'service', 'scheduler', 'off'], { pkg: true, stdio: 'ignore' });
   }
   rmrf(path.dirname(CLI_WRAPPER));
 
@@ -408,7 +425,7 @@ function cmdStatus() {
   check('Python 3.11+', !!findPython());
   check('venv', fs.existsSync(VENV_PY));
   const depsOk = fs.existsSync(VENV_PY) &&
-    run(VENV_PY, ['-P', '-c', 'import telethon, mcp, pydantic, starlette, ruamel.yaml'], { stdio: 'ignore' });
+    runPython(VENV_PY, ['-c', 'import telethon, mcp, pydantic, starlette, ruamel.yaml'], { stdio: 'ignore' });
   check('Python-зависимости (telethon, mcp, pydantic)', depsOk);
   check('config.yaml', fs.existsSync(path.join(HOME, 'config.yaml')));
   check('.env', fs.existsSync(path.join(HOME, '.env')));
@@ -439,27 +456,22 @@ function requireVenv() {
     process.exit(1);
   }
 }
-// PYTHONPATH не наследуется: пустой или относительный элемент означает текущую папку, и вместе
-// с ней чужой service.py. По той же причине все запуски Python идут с -P.
-function venvEnv() {
-  return Object.assign({}, process.env, { JOBBER_HOME: HOME, PYTHONPATH: PKG_ROOT });
-}
 
 function cmdLogin() {
   requireVenv();
-  process.exit(run(VENV_PY, ['-P', '-m', 'sources.telegram', 'login'], { env: venvEnv() }) ? 0 : 1);
+  process.exit(runPython(VENV_PY, ['-m', 'sources.telegram', 'login'], { pkg: true }) ? 0 : 1);
 }
 
 function cmdExtract(file) {
   requireVenv();
   if (!file) { fail('Укажите файл: jobber extract <резюме.pdf|docx|png>'); process.exit(1); }
-  process.exit(run(VENV_PY, ['-P', '-m', 'ingest', 'extract', file], { env: venvEnv() }) ? 0 : 1);
+  process.exit(runPython(VENV_PY, ['-m', 'ingest', 'extract', file], { pkg: true }) ? 0 : 1);
 }
 
 function cmdMcp() {
   requireVenv();
   // Запуск stdio MCP-сервера (для ручной проверки/отладки).
-  run(VENV_PY, ['-P', '-m', 'mcp_server'], { env: venvEnv() });
+  runPython(VENV_PY, ['-m', 'mcp_server'], { pkg: true });
 }
 
 function cmdSchedule(action) {
