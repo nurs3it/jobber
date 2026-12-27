@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import re
 
-_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+# Повторы ограничены: без этого поиск квадратичен на длинной строке цифр или букв.
+_EMAIL = re.compile(
+    r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}")
 _USER = re.compile(r"(?<![\w@/.])@([A-Za-z][A-Za-z0-9_]{3,31})")
 _URL = re.compile(r"https?://[^\s<>\"')\]]+")
 _FORM = re.compile(
     r"forms\.gle|docs\.google\.com/forms|forms\.yandex|typeform\.com|tally\.so|airtable\.com|"
     r"/apply|/careers?/|/vacanc|/jobs?/", re.I)
-_NUM = r"\d[\d\s.,]*\s?[kк]?"
+_NUM = r"\d[\d\s.,]{0,14}\s?[kк]?"
 _CUR = r"(?:₽|руб\.?|тг|тенге|₸|\$|€|usd|eur|rub|kzt)"
 _SALARY = re.compile(
     rf"(?:(?:от|до|from|up to)\s+)?(?:[$€]\s?{_NUM}(?:\s?[-–—]\s?[$€]?\s?{_NUM})?"

@@ -7,6 +7,7 @@ from html.parser import HTMLParser
 
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source",
          "wbr"}
+MAX_DEPTH = 200  # глубже вложенность не растёт: обход рекурсивный, а HTML чужой
 _BLOCK = {"p", "div", "li", "br", "ul", "ol", "h1", "h2", "h3", "h4", "section", "tr"}
 
 
@@ -62,7 +63,7 @@ class _Builder(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list) -> None:
         node = Node(tag, {k: v or "" for k, v in attrs})
         self.stack[-1].children.append(node)
-        if tag not in _VOID:
+        if tag not in _VOID and len(self.stack) < MAX_DEPTH:
             self.stack.append(node)
 
     def handle_endtag(self, tag: str) -> None:

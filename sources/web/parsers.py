@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import xml.etree.ElementTree as ET
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
+from typing import Any
 
 from sources.web.html import parse, to_text
+
+log = logging.getLogger("jobber")
 
 
 @dataclass
@@ -22,6 +27,25 @@ class Job:
     salary: str | None = None
     date: datetime | None = None
     tags: list[str] = field(default_factory=list)
+
+
+def _own_path(href: str) -> bool:
+    """Путь на том же сайте: ровно один «/» в начале. «//evil», «@evil» и «\\» не годятся."""
+    return href.startswith("/") and not href.startswith("//") and "\\" not in href
+
+
+def _each(rows: Iterable, build: Callable[[Any], Job | None]) -> list[Job]:
+    """Одна кривая запись пропускается, а не роняет весь источник."""
+    jobs = []
+    for row in rows:
+        try:
+            job = build(row)
+        except Exception as e:  # noqa: BLE001
+            log.warning("запись вакансии не разобрана: %s", type(e).__name__)
+            continue
+        if job:
+            jobs.append(job)
+    return jobs
 
 
 def _date(value: str | None) -> datetime | None:
@@ -64,74 +88,79 @@ def _tags(row: dict[str, str]) -> list[str]:
 
 
 def habr(body: str) -> list[Job]:
-    jobs = []
-    for row in _rss(body):
+    def build(row: dict) -> Job:
         text = to_text(row.get("description", ""))
         title = re.search(r"«(.+)»", row.get("title", ""))
-        jobs.append(Job(
+        return Job(
             id=row.get("guid") or row.get("link", ""),
             title=title.group(1) if title else row.get("title", ""),
             link=row.get("link", ""), company=row.get("author") or None,
             text=f"{row.get('title', '')}\n{text}", date=_date(row.get("pubDate")),
-            tags=re.findall(r"#([\w.+-]+\w)", text)))
-    return jobs
+            tags=re.findall(r"#([\w.+-]+\w)", text))
+
+    return _each(_rss(body), build)
 
 
 def djinni(body: str) -> list[Job]:
-    return [Job(id=row.get("guid") or row.get("link", ""), title=row.get("title", ""),
-                link=row.get("link", ""), text=to_text(row.get("description", "")),
-                date=_date(row.get("pubDate")), tags=_tags(row)) for row in _rss(body)]
+    def build(row: dict) -> Job:
+        return Job(id=row.get("guid") or row.get("link", ""), title=row.get("title", ""),
+                   link=row.get("link", ""), text=to_text(row.get("description", "")),
+                   date=_date(row.get("pubDate")), tags=_tags(row))
+
+    return _each(_rss(body), build)
 
 
 def weworkremotely(body: str) -> list[Job]:
-    jobs = []
-    for row in _rss(body):
+    def build(row: dict) -> Job:
         company, sep, title = row.get("title", "").partition(": ")
-        jobs.append(Job(
+        return Job(
             id=row.get("guid") or row.get("link", ""), title=title if sep else company,
             company=company if sep else None, link=row.get("link", ""),
             text=f"Region: {row.get('region', '')}\n{to_text(row.get('description', ''))}",
-            date=_date(row.get("pubDate")), tags=_tags(row)))
-    return jobs
+            date=_date(row.get("pubDate")), tags=_tags(row))
+
+    return _each(_rss(body), build)
 
 
 def remoteok(body: str) -> list[Job]:
-    jobs = []
-    for row in json.loads(body):
+    def build(row: dict) -> Job | None:
         if not row.get("id") or not row.get("position"):
-            continue  # первый элемент — условия использования API
+            return None  # первый элемент — условия использования API
         low, high = int(row.get("salary_min") or 0), int(row.get("salary_max") or 0)
-        jobs.append(Job(
+        return Job(
             id=str(row["id"]), title=row["position"], company=row.get("company"),
             link=row.get("url", ""), salary=f"${low}–{high}" if high else None,
             text=f"Location: {row.get('location') or ''}\n{to_text(row.get('description', ''))}",
-            date=_date(row.get("date")), tags=row.get("tags") or []))
-    return jobs
+            date=_date(row.get("date")), tags=row.get("tags") or [])
+
+    return _each(json.loads(body), build)
 
 
 def remotive(body: str) -> list[Job]:
-    return [Job(
-        id=str(row["id"]), title=row.get("title", ""), company=row.get("company_name"),
-        link=row.get("url", ""), salary=row.get("salary") or None,
-        text=f"Location: {row.get('candidate_required_location') or ''}\n"
-             f"{to_text(row.get('description', ''))}",
-        date=_date(row.get("publication_date")), tags=row.get("tags") or [])
-        for row in json.loads(body).get("jobs", [])]
+    def build(row: dict) -> Job:
+        return Job(
+            id=str(row["id"]), title=row.get("title", ""), company=row.get("company_name"),
+            link=row.get("url", ""), salary=row.get("salary") or None,
+            text=f"Location: {row.get('candidate_required_location') or ''}\n"
+                 f"{to_text(row.get('description', ''))}",
+            date=_date(row.get("publication_date")), tags=row.get("tags") or [])
+
+    return _each(json.loads(body).get("jobs", []), build)
 
 
 def himalayas(body: str) -> list[Job]:
-    jobs = []
-    for row in json.loads(body).get("jobs", []):
+    def build(row: dict) -> Job:
         low, high = row.get("minSalary"), row.get("maxSalary")
         where = ", ".join(row.get("locationRestrictions") or []) or "Worldwide"
-        jobs.append(Job(
+        return Job(
             id=row.get("guid", ""), title=row.get("title", ""), company=row.get("companyName"),
             link=row.get("applicationLink") or row.get("guid", ""),
             salary=f"{low or '?'}–{high or '?'} {row.get('currency') or ''}".strip()
             if low or high else None,
             text=f"Location: {where}\n{to_text(row.get('description', ''))}",
-            date=_epoch(row.get("pubDate")), tags=row.get("categories") or []))
-    return jobs
+            date=_epoch(row.get("pubDate")), tags=row.get("categories") or [])
+
+    return _each(json.loads(body).get("jobs", []), build)
 
 
 # --- hirehi: публичные список и страница вакансии. Отклик и контакты не открываем. ---
@@ -140,7 +169,7 @@ def hirehi_list(body: str) -> list[Job]:
     jobs = []
     for card in parse(body).find_all("job-card"):
         href = card.attrs.get("href", "")
-        if card.tag != "a" or not href.startswith("/"):
+        if card.tag != "a" or not _own_path(href):
             continue
         published = next((n.attrs.get("data-date") for n in card.walk()
                           if n.attrs.get("data-date")), None)
@@ -187,6 +216,8 @@ def geekjob_list(body: str, now: datetime) -> list[Job]:
         if link is None:
             continue
         href = link.attrs.get("href", "")
+        if not _own_path(href):
+            continue
         title, company = link.text(), li.first_text("company-name") or None
         salary = li.first_text("salary") or None
         labels = li.first_text("info").split() + [

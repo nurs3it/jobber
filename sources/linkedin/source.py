@@ -10,8 +10,10 @@ from __future__ import annotations
 import asyncio
 import email
 import imaplib
+import logging
 import os
 import re
+import ssl
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 from email.message import Message
@@ -22,6 +24,7 @@ from core.interfaces import Capabilities
 from core.models import Dialog, DialogKind, RawMessage
 from sources.web.html import Node, parse
 
+log = logging.getLogger("jobber")
 _JOB = re.compile(r"linkedin\.com/(?:comm/)?jobs/view/(?:[^/?\s\"]*?-)?(\d{6,})")
 
 
@@ -30,8 +33,11 @@ def parse_alert(msg: Message) -> list[dict[str, str]]:
     markup = ""
     for part in msg.walk():
         if part.get_content_type() == "text/html":
-            charset = part.get_content_charset() or "utf-8"
-            markup += (part.get_payload(decode=True) or b"").decode(charset, errors="replace")
+            payload = part.get_payload(decode=True) or b""
+            try:
+                markup += payload.decode(part.get_content_charset() or "utf-8", errors="replace")
+            except LookupError:  # неизвестная кодировка в письме
+                markup += payload.decode("utf-8", errors="replace")
     root = parse(markup)
     jobs: dict[str, dict[str, str]] = {}
     for node in root.walk():
@@ -72,7 +78,9 @@ def _fetch_mail(cfg: dict[str, Any], since: datetime) -> list[bytes]:
     months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
     date = f"{since.day:02d}-{months[since.month - 1]}-{since.year}"
     sender = str(cfg.get("sender", "jobalerts-noreply@linkedin.com")).replace('"', "")
-    box = imaplib.IMAP4_SSL(str(cfg.get("imap_host", "imap.gmail.com")), timeout=30)
+    box = imaplib.IMAP4_SSL(
+        str(cfg.get("imap_host", "imap.gmail.com")), timeout=30,
+        ssl_context=ssl.create_default_context())  # без него сертификат не проверяется
     try:
         box.login(user, password)
         folder = str(cfg.get("imap_folder", "INBOX")).replace('"', "")
@@ -130,7 +138,12 @@ class LinkedInSource:
                 date = parsedate_to_datetime(mail["Date"])
             except (TypeError, ValueError):
                 date = datetime.now(UTC)
-            for job in parse_alert(mail):
+            try:
+                jobs = parse_alert(mail)
+            except Exception as e:  # noqa: BLE001 — одно странное письмо не роняет остальные
+                log.warning("linkedin: письмо не разобрано: %s", type(e).__name__)
+                continue
+            for job in jobs:
                 if self.known(job["id"]):
                     continue
                 company = job["about"].split("\n")[0].split("·")[0].strip() or None

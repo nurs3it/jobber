@@ -25,6 +25,7 @@ from registry import build_sources
 from storage.inbox import Inbox, now_iso
 
 log = logging.getLogger("jobber")
+MAX_TEXT = 20_000
 BATCH = 100  # после скольких новых сообщений чата сохранять курсор
 
 
@@ -258,6 +259,8 @@ async def _scan_dialog(
 def _to_item(
     config: dict[str, Any], msg: RawMessage, dialog: Dialog, external_id: str, board: bool
 ) -> dict[str, Any] | None:
+    # Текст чужой: регулярки извлечения квадратичны на длинных «словах», поэтому режем заранее.
+    msg.text = msg.text[:MAX_TEXT]
     ok, reason = evaluate(msg, config, job_board=board)
     # Обычную болтовню (ни роли, ни признака найма) не храним вовсе.
     if not ok and not board and not half_match(msg, config, reason):

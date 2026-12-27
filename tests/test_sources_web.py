@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import json
+import ssl
+import urllib.request
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 
+import pytest
+
 from core.config import load_config
+from sources.linkedin import source as linkedin
 from sources.linkedin.source import LinkedInSource, parse_alert
 from sources.web import parsers
-from sources.web.source import WebSource
+from sources.web.html import to_text
+from sources.web.source import WebSource, _SameSiteRedirect, same_site
 
 NOW = datetime(2026, 12, 28, tzinfo=UTC)
 
@@ -145,3 +151,59 @@ def test_broken_source_does_not_stop_others(tmp_path):
                  WebSource("habr", config, fetcher=lambda url: good)]))
     assert result["sources"]["djinni"]["ok"] is False
     assert result["sources"]["habr"]["new"] == 1
+
+
+def test_imap_verifies_certificate(monkeypatch):
+    seen = {}
+
+    class Box:
+        def __init__(self, host, **kwargs):
+            seen.update(kwargs)
+            raise OSError("стоп")
+
+    monkeypatch.setenv("LINKEDIN_IMAP_USER", "u")
+    monkeypatch.setenv("LINKEDIN_IMAP_PASSWORD", "p")
+    monkeypatch.setattr(linkedin.imaplib, "IMAP4_SSL", Box)
+    with pytest.raises(OSError):
+        linkedin._fetch_mail({}, NOW)
+    context = seen["ssl_context"]
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+
+
+@pytest.mark.parametrize("href", ["//evil.test/x", "@evil.test/x", ".evil.test/x",
+                                  "https://evil.test/x", "/\\evil.test"])
+def test_foreign_href_is_ignored(href):
+    assert parsers.geekjob_list(GEEKJOB_LIST.replace("/vacancy/abc", href), NOW) == []
+    assert parsers.hirehi_list(HIREHI_LIST.replace("/development/frontend-1", href)) == []
+
+
+def test_fetch_stays_on_site():
+    origin = "https://geekjob.ru/vacancies"
+    assert same_site("https://www.geekjob.ru/vacancy/1", origin)
+    for url in ("http://geekjob.ru/x", "https://geekjob.ru.evil.test/x",
+                "https://geekjob.ru@evil.test/x", "file:///etc/passwd", "https://["):
+        assert not same_site(url, origin), url
+    handler = _SameSiteRedirect()
+    with pytest.raises(ValueError):
+        handler.redirect_request(urllib.request.Request(origin), None, 302, "", {},
+                                 "https://evil.test/")
+
+
+def test_bad_record_does_not_drop_the_rest():
+    jobs = parsers.remoteok(json.dumps([
+        "мусор", {"id": "1", "position": "A", "salary_min": "много"},
+        {"id": "2", "position": "B"}]))
+    assert [j.title for j in jobs] == ["B"]
+
+
+def test_deeply_nested_html():
+    deep = "<div>" * 20000 + "текст" + "</div>" * 20000
+    assert to_text(deep) == "текст"
+    assert parsers.hirehi_detail(deep) == ""
+
+
+def test_mcp_collect_now_refuses_disabled_source():
+    from mcp_server import server
+
+    result = asyncio.run(server.collect_now("remotive"))
+    assert "выключен" in result["error"]

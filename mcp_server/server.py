@@ -151,8 +151,11 @@ def inbox_set_status(item_id: int, status: str, reason: str | None = None) -> di
 
 @mcp.tool()
 async def collect_now(source: str | None = None) -> dict[str, Any]:
-    """Один проход сбора по всем включённым источникам (или по одному)."""
-    result = await collector.collect(_config(), only=source)
+    """Один проход сбора по всем включённым источникам (или по одному из них)."""
+    config = _config()
+    if source is not None and source not in collector.enabled_sources(config):
+        return {"error": "Источник выключен или неизвестен. Включить: настройки (jobber admin)."}
+    result = await collector.collect(config, only=source)
     result["new"] = [{k: i.get(k) for k in ("id", "source", "title", "link")}
                      for i in result["new"]]
     return result

@@ -17,8 +17,10 @@ ORIGIN = {"origin": BASE}
 
 @pytest.fixture
 def client():
-    app = create_app()
+    app = create_app("test-token")
     test = TestClient(app, base_url=BASE, follow_redirects=False)
+    test.cookies.set("jobber_8765", "test-token")
+    test.cookies.set("jobber_9999", "test-token")
     test.csrf = app.state.csrf
     return test
 
@@ -127,3 +129,41 @@ def test_settings_save_and_validate(client):
 def test_pages_open(client):
     for path in ("/", "/state", "/settings", "/resume", "/secrets", "/?status=filtered"):
         assert client.get(path).status_code == 200, path
+
+
+def test_without_token_nothing_is_served():
+    test = TestClient(create_app("secret-token"), base_url=BASE, follow_redirects=False)
+    for path in ("/", "/settings", "/secrets", "/resume", "/state", "/?token=wrong"):
+        assert test.get(path).status_code == 403, path
+    assert test.post("/run", headers=ORIGIN, data={}).status_code == 403
+
+    first = test.get("/settings?token=secret-token&m=saved")
+    assert first.status_code == 303 and first.headers["location"] == "/settings?m=saved"
+    cookie = first.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=strict" in cookie
+    assert test.get("/settings").status_code == 200
+
+
+def test_token_works_through_remapped_port():
+    test = TestClient(create_app("t"), base_url="http://localhost:9001", follow_redirects=True)
+    assert test.get("/?token=t").status_code == 200
+
+
+def test_broken_url_does_not_break_inbox(client):
+    Inbox().commit("habr", "habr", [{
+        "external_id": "bad-url", "title": "Кривая ссылка", "text": "уникальный текст ссылки",
+        "link": "http://[", "contacts": ["https://[oops", "http://[::1"], "status": "new"}],
+        [], None)
+    response = client.get("/")
+    assert response.status_code == 200 and "Кривая ссылка" in response.text
+
+
+def test_imap_host_change_requires_password(client):
+    data = _form(client)
+    data["sources.linkedin.imap_host"] = "imap.example.com"
+    response = client.post("/settings", data=data, headers=ORIGIN)
+    assert response.status_code == 400
+    assert load_config()["sources"]["linkedin"]["imap_host"] == "imap.gmail.com"
+    data["imap_password"] = "app-password"
+    assert client.post("/settings", data=data, headers=ORIGIN).status_code == 303
+    assert load_config()["sources"]["linkedin"]["imap_host"] == "imap.example.com"

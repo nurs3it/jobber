@@ -190,3 +190,10 @@ def test_due_respects_interval(config):
     assert not collector.is_due(config, run_state, "telegram", NOW)
     assert collector.is_due(config, run_state, "telegram", NOW + timedelta(minutes=3))
     assert collector.is_due(config, {}, "habr", NOW)
+
+
+def test_huge_message_is_cut_before_parsing(config, tmp_path):
+    inbox = Inbox(tmp_path / "db")
+    text = "Ищем React " + "1" * 2_000_000
+    _, stats = run(config, Backend([dialog(-1001, 1)], {-1001: [message(1, text)]}), inbox)
+    assert stats["ok"] and len(inbox.list("new")[0]["text"]) == 8000

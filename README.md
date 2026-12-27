@@ -38,7 +38,7 @@ jobber setup                           # venv, зависимости, реги�
 
 ```bash
 jobber collector on      # сбор по расписанию (macOS): Telegram каждые 5 минут, сайты реже
-jobber admin             # настройки, резюме, вакансии: http://127.0.0.1:8765
+jobber admin             # настройки, резюме, вакансии: откройте напечатанную ссылку с токеном
 jobber inbox list        # новые вакансии (JSON)
 ```
 

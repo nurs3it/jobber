@@ -65,6 +65,8 @@ def test_launchers_use_safe_path():
     """Каждый запуск модуля идёт с -P, унаследованный PYTHONPATH не подмешивается."""
     cli_js = (ROOT / "bin" / "jobber.js").read_text(encoding="utf-8")
     shell = (ROOT / "scripts" / "mcp-server.sh").read_text(encoding="utf-8")
-    assert not re.search(r"(?<!'-P', )'-m'|VENV_PY\}\" -m ", cli_js)
+    for line in cli_js.splitlines():
+        if ("VENV_PY" in line or "run(py" in line) and re.search(r"'-[mc]'| -m ", line):
+            assert "'-P'" in line or " -P -m " in line, line
     assert "process.env.PYTHONPATH" not in cli_js and "$PYTHONPATH" not in cli_js + shell
     assert "python -P -m mcp_server" in shell

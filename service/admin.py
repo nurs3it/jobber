@@ -1,11 +1,13 @@
 """Локальная админка: настройки, резюме, секреты, инбокс и состояние сбора.
 
 Слушает только 127.0.0.1; с другого Mac — через ``ssh -L 8765:127.0.0.1:8765 mac2``.
-Защита: проверка Host и Origin, CSRF-токен, лимит тела, экранирование чужого текста.
+Защита: токен запуска (другие пользователи этого Mac тоже видят 127.0.0.1), проверка Host и
+Origin, CSRF-токен, лимит тела, экранирование чужого текста.
 """
 
 from __future__ import annotations
 
+import hmac
 import os
 import secrets
 import subprocess
@@ -14,7 +16,7 @@ import tempfile
 from html import escape
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import uvicorn
 from dotenv import dotenv_values
@@ -49,10 +51,11 @@ _children: list[subprocess.Popen] = []
 
 
 class Guard:
-    """ASGI-прослойка: только локальный Host, свой Origin на запись, лимит тела."""
+    """ASGI-прослойка: локальный Host, токен запуска, свой Origin на запись, лимит тела."""
 
-    def __init__(self, app: Any) -> None:
+    def __init__(self, app: Any, token: str) -> None:
         self.app = app
+        self.token = token
 
     async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
         if scope["type"] != "http":
@@ -65,6 +68,9 @@ class Guard:
             hostname = None
         if hostname not in LOOPBACK:
             return await PlainTextResponse("чужой Host", 400)(scope, receive, send)
+        denied = self._authorize(scope, headers, host)
+        if denied:
+            return await denied(scope, receive, send)
         if scope["method"] not in ("GET", "HEAD"):
             if headers.get("origin") != f"http://{host}":
                 return await PlainTextResponse("чужой Origin", 403)(scope, receive, send)
@@ -86,6 +92,29 @@ class Guard:
             await send(message)
 
         await self.app(scope, receive, send_secure)
+
+    def _same(self, value: str) -> bool:
+        return hmac.compare_digest(value.encode("utf-8", "replace"), self.token.encode())
+
+    def _authorize(self, scope: dict, headers: dict[str, str], host: str) -> Any:
+        """Ответ, если пускать нельзя. ?token= меняется на cookie и убирается из адреса."""
+        name = "jobber_" + (host.rsplit(":", 1)[1] if host.rsplit(":", 1)[-1].isdigit() else "80")
+        query = parse_qsl(scope.get("query_string", b"").decode("latin-1"),
+                          keep_blank_values=True)
+        given = dict(query).get("token")
+        if given is not None and scope["method"] == "GET" and self._same(given):
+            rest = urlencode([(k, v) for k, v in query if k != "token"])
+            path = "/" + scope["path"].lstrip("/")
+            response = RedirectResponse(path + (f"?{rest}" if rest else ""), status_code=303)
+            response.set_cookie(name, self.token, httponly=True, samesite="strict", path="/")
+            response.headers["cache-control"] = "no-store"
+            return response
+        for part in headers.get("cookie", "").split(";"):
+            key, _, value = part.strip().partition("=")
+            if key == name and self._same(value):
+                return None
+        return PlainTextResponse(
+            "Нет доступа. Откройте ссылку с токеном, напечатанную командой jobber admin.", 403)
 
 
 # --- разметка ---
@@ -150,7 +179,11 @@ def page(request: Request, title: str, body: str, *, error: str = "",
 
 def safe_href(url: str) -> str | None:
     """Ссылки из чужого текста: только веб, почта и Telegram."""
-    return url if urlsplit(url).scheme.lower() in ("http", "https", "mailto", "tg") else None
+    try:
+        scheme = urlsplit(url).scheme.lower()
+    except ValueError:  # например, «http://[» из чужого текста
+        return None
+    return url if scheme in ("http", "https", "mailto", "tg") else None
 
 
 def link(url: str, label: str) -> str:
@@ -329,6 +362,11 @@ def _settings(request: Request, error: str = "") -> HTMLResponse:
                 "<small>по одному на строку</small>" if f.kind == "lines" else "")
             parts.append(f'<div class="row"><label for="{f.path}">{f.label}{hint}</label>'
                          f"{_input(f, get_value(config, f.path))}</div>")
+    parts.append(
+        '<div class="row"><label for="imap_password">пароль приложения IMAP'
+        "<small>обязателен при смене IMAP-сервера</small></label>"
+        '<input type="password" name="imap_password" id="imap_password" autocomplete="off">'
+        "</div>")
     body = (f'<form method="post" action="/settings">{hidden(request)}{"".join(parts)}'
             '<div class="acts"><button class="main">Сохранить</button></div></form>')
     return page(request, "Настройки", body, error=error, status=400 if error else 200)
@@ -344,9 +382,19 @@ async def settings_page(request: Request):
         updates = changes(form, load_config())
     except ValueError as e:
         return _settings(request, str(e))
-    if not updates:
+    password = str(form.get("imap_password") or "").strip()
+    if "sources.linkedin.imap_host" in updates and not password:
+        # иначе сохранённый пароль уйдёт на новый сервер
+        return _settings(request, "Сменили IMAP-сервер: введите пароль приложения заново.")
+    if not updates and not password:
         return back("/settings?m=same")
-    save_config(updates)
+    if password:
+        try:
+            update_env({"LINKEDIN_IMAP_PASSWORD": password})
+        except ValueError:
+            return _settings(request, "Пароль с переносом строки.")
+    if updates:
+        save_config(updates)
     return back("/settings?m=saved")
 
 
@@ -430,7 +478,7 @@ async def secrets_page(request: Request):
     return page(request, "Секреты", body)
 
 
-def create_app() -> Any:
+def create_app(token: str | None = None) -> Any:
     app = Starlette(routes=[
         Route("/", inbox_page),
         Route("/item", set_status, methods=["POST"]),
@@ -442,11 +490,13 @@ def create_app() -> Any:
         Route("/secrets", secrets_page, methods=["GET", "POST"]),
     ])
     app.state.csrf = secrets.token_urlsafe(32)
-    guarded = Guard(app)
+    guarded = Guard(app, token or secrets.token_urlsafe(32))
     guarded.state = app.state
     return guarded
 
 
 def serve(port: int) -> None:
-    print(f"Админка: http://127.0.0.1:{port}  (остановить: Ctrl+C)", flush=True)
-    uvicorn.run(create_app(), host="127.0.0.1", port=port, log_level="warning", access_log=False)
+    token = secrets.token_urlsafe(32)  # новый на каждый запуск, в логи не пишется
+    print(f"Админка: http://127.0.0.1:{port}/?token={token}  (остановить: Ctrl+C)", flush=True)
+    uvicorn.run(create_app(token), host="127.0.0.1", port=port, log_level="warning",
+                access_log=False)
