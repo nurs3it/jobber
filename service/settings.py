@@ -43,6 +43,7 @@ SECTIONS: list[tuple[str, list[Field]]] = [
         Field("prefilter.role_keywords", "дополнительные слова роли", "lines"),
         Field("prefilter.enabled", "предфильтр включён", "bool"),
         Field("prefilter.hire_signals", "признаки найма", "lines"),
+        Field("prefilter.noise_markers", "признаки не вакансии (подборки, отчёты)", "lines"),
         Field("prefilter.stop_words", "стоп-слова", "lines"),
         Field("filters.stop_factors", "стоп-факторы", "lines"),
         Field("prefilter.resume_markers", "признаки резюме соискателя", "lines"),
