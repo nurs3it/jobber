@@ -246,6 +246,8 @@ async def set_status(request: Request):
 
 def is_running() -> bool:
     _children[:] = [p for p in _children if p.poll() is None]
+    if _children:  # только что запущенный мог ещё не взять замок
+        return True
     try:
         with collector.lock():
             return False

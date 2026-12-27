@@ -67,7 +67,8 @@ def _parser() -> argparse.ArgumentParser:
 
     sub.add_parser("state", parents=[common], help="состояние последнего обхода")
     sub.add_parser("profile", parents=[common], help="cv.md и настройки для писем")
-    p = sub.add_parser("scheduler", parents=[common], help="launchd-агент автосбора")
+    p = sub.add_parser("scheduler", aliases=["collector"], parents=[common],
+                       help="launchd-агент автосбора")
     p.add_argument("action", choices=["on", "off", "status"])
     p.add_argument("--dry-run", action="store_true", help="показать plist, не ставить")
     p = sub.add_parser("admin", help="локальная админка на 127.0.0.1")
@@ -111,7 +112,7 @@ def _run(args: argparse.Namespace) -> int:
     if args.cmd == "profile":
         _emit(profile(config))
         return 0
-    if args.cmd == "scheduler":
+    if args.cmd in ("scheduler", "collector"):
         if args.action == "on":
             _emit(launchd.install(dry_run=args.dry_run))
         elif args.action == "off":
