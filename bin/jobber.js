@@ -169,14 +169,14 @@ async function cmdSetup(flags = {}) {
   }
   if (!fs.existsSync(VENV_PY)) {
     info('Создаю виртуальное окружение...');
-    if (!run(py, ['-m', 'venv', VENV])) { fail('Не удалось создать venv'); process.exit(1); }
+    if (!run(py, ['-P', '-m', 'venv', VENV])) { fail('Не удалось создать venv'); process.exit(1); }
   }
 
   // 2. Зависимости (editable-установка кода пакета)
   info('Устанавливаю Python-зависимости (это может занять минуту)...');
-  run(VENV_PY, ['-m', 'pip', 'install', '--quiet', '--upgrade', 'pip']);
+  run(VENV_PY, ['-P', '-m', 'pip', 'install', '--quiet', '--upgrade', 'pip']);
   const extra = flags.ocr ? '[ocr]' : '';
-  if (!run(VENV_PY, ['-m', 'pip', 'install', '--quiet', '-e', PKG_ROOT + extra])) {
+  if (!run(VENV_PY, ['-P', '-m', 'pip', 'install', '--quiet', '-e', PKG_ROOT + extra])) {
     fail('Не удалось установить Python-зависимости');
     process.exit(1);
   }
@@ -233,8 +233,8 @@ function installCliWrapper() {
     '#!/usr/bin/env bash',
     'set -euo pipefail',
     `export JOBBER_HOME="${HOME}"`,
-    `export PYTHONPATH="${PKG_ROOT}\${PYTHONPATH:+:$PYTHONPATH}"`,
-    `exec "${VENV_PY}" -m service "$@"`,
+    `export PYTHONPATH="${PKG_ROOT}"`,
+    `exec "${VENV_PY}" -P -m service "$@"`,
     '',
   ].join('\n'));
   try { fs.chmodSync(CLI_WRAPPER, 0o755); } catch (_) {}
@@ -244,7 +244,7 @@ function installCliWrapper() {
 // Команды Python-части: jobber collect | bench | inbox | state | profile | admin | collector.
 function cmdService(args) {
   requireVenv();
-  process.exit(run(VENV_PY, ['-m', 'service', ...args], { env: venvEnv() }) ? 0 : 1);
+  process.exit(run(VENV_PY, ['-P', '-m', 'service', ...args], { env: venvEnv() }) ? 0 : 1);
 }
 
 function installClaudeAssets() {
@@ -275,8 +275,8 @@ function installMcp() {
     'set -euo pipefail',
     `export JOBBER_HOME="${HOME}"`,
     // Гарантируем импорт кода пакета (в т.ч. top-level registry/pipeline) независимо от editable.
-    `export PYTHONPATH="${PKG_ROOT}\${PYTHONPATH:+:$PYTHONPATH}"`,
-    `exec "${VENV_PY}" -m mcp_server`,
+    `export PYTHONPATH="${PKG_ROOT}"`,
+    `exec "${VENV_PY}" -P -m mcp_server`,
     '',
   ].join('\n');
   fs.writeFileSync(MCP_WRAPPER, wrapper);
@@ -358,7 +358,7 @@ async function cmdRemove(flags) {
 
   // агент автосбора — пока venv ещё есть
   if (process.platform === 'darwin' && fs.existsSync(VENV_PY)) {
-    run(VENV_PY, ['-m', 'service', 'scheduler', 'off'], { env: venvEnv(), stdio: 'ignore' });
+    run(VENV_PY, ['-P', '-m', 'service', 'scheduler', 'off'], { env: venvEnv(), stdio: 'ignore' });
   }
   rmrf(path.dirname(CLI_WRAPPER));
 
@@ -408,7 +408,7 @@ function cmdStatus() {
   check('Python 3.11+', !!findPython());
   check('venv', fs.existsSync(VENV_PY));
   const depsOk = fs.existsSync(VENV_PY) &&
-    run(VENV_PY, ['-c', 'import telethon, mcp, pydantic, starlette, ruamel.yaml'], { stdio: 'ignore' });
+    run(VENV_PY, ['-P', '-c', 'import telethon, mcp, pydantic, starlette, ruamel.yaml'], { stdio: 'ignore' });
   check('Python-зависимости (telethon, mcp, pydantic)', depsOk);
   check('config.yaml', fs.existsSync(path.join(HOME, 'config.yaml')));
   check('.env', fs.existsSync(path.join(HOME, '.env')));
@@ -439,26 +439,27 @@ function requireVenv() {
     process.exit(1);
   }
 }
+// PYTHONPATH не наследуется: пустой или относительный элемент означает текущую папку, и вместе
+// с ней чужой service.py. По той же причине все запуски Python идут с -P.
 function venvEnv() {
-  const pp = process.env.PYTHONPATH ? PKG_ROOT + path.delimiter + process.env.PYTHONPATH : PKG_ROOT;
-  return Object.assign({}, process.env, { JOBBER_HOME: HOME, PYTHONPATH: pp });
+  return Object.assign({}, process.env, { JOBBER_HOME: HOME, PYTHONPATH: PKG_ROOT });
 }
 
 function cmdLogin() {
   requireVenv();
-  process.exit(run(VENV_PY, ['-m', 'sources.telegram', 'login'], { env: venvEnv() }) ? 0 : 1);
+  process.exit(run(VENV_PY, ['-P', '-m', 'sources.telegram', 'login'], { env: venvEnv() }) ? 0 : 1);
 }
 
 function cmdExtract(file) {
   requireVenv();
   if (!file) { fail('Укажите файл: jobber extract <резюме.pdf|docx|png>'); process.exit(1); }
-  process.exit(run(VENV_PY, ['-m', 'ingest', 'extract', file], { env: venvEnv() }) ? 0 : 1);
+  process.exit(run(VENV_PY, ['-P', '-m', 'ingest', 'extract', file], { env: venvEnv() }) ? 0 : 1);
 }
 
 function cmdMcp() {
   requireVenv();
   // Запуск stdio MCP-сервера (для ручной проверки/отладки).
-  run(VENV_PY, ['-m', 'mcp_server'], { env: venvEnv() });
+  run(VENV_PY, ['-P', '-m', 'mcp_server'], { env: venvEnv() });
 }
 
 function cmdSchedule(action) {

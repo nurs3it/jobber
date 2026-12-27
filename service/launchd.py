@@ -29,7 +29,7 @@ def plist_path() -> Path:
 def render(python: str, root: Path, home: Path) -> bytes:
     return plistlib.dumps({
         "Label": LABEL,
-        "ProgramArguments": [python, "-m", "service", "collect", "--due", "--quiet"],
+        "ProgramArguments": [python, "-P", "-m", "service", "collect", "--due", "--quiet"],
         "EnvironmentVariables": {"JOBBER_HOME": str(home), "PYTHONPATH": str(root)},
         "WorkingDirectory": str(home),
         "StartInterval": TICK_SECONDS,

@@ -261,7 +261,7 @@ def start_collect() -> None:
     env = {**os.environ, "PYTHONPATH": str(PACKAGE_ROOT)}
     with open(log, "w") as out:
         _children.append(subprocess.Popen(
-            [sys.executable, "-m", "service", "collect", "--quiet"],
+            [sys.executable, "-P", "-m", "service", "collect", "--quiet"],
             cwd=PACKAGE_ROOT, env=env, stdout=out, stderr=out, start_new_session=True))
 
 

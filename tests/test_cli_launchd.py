@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import plistlib
+import re
+import subprocess
+import sys
 from pathlib import Path
 
 from service import cli, launchd
@@ -29,7 +33,8 @@ def test_inbox_cli_json(capsys):
 
 def test_plist():
     data = plistlib.loads(launchd.render("/v/bin/python", Path("/opt/jobber"), Path("/h")))
-    assert data["ProgramArguments"][:4] == ["/v/bin/python", "-m", "service", "collect"]
+    assert data["ProgramArguments"][:5] == [
+        "/v/bin/python", "-P", "-m", "service", "collect"]
     assert data["StartInterval"] == 60 and data["RunAtLoad"]
     assert data["EnvironmentVariables"] == {"JOBBER_HOME": "/h", "PYTHONPATH": "/opt/jobber"}
 
@@ -40,3 +45,26 @@ def test_protected_folders(tmp_path):
     link.symlink_to(tmp_path / "Documents" / "jobber")
     assert launchd.protected_path(tmp_path / "app", user_home=tmp_path) is None
     assert launchd.protected_path(link, user_home=tmp_path)  # симлинк не обходит запрет
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_planted_module_in_cwd_is_not_executed(tmp_path):
+    """CWE-427: запуск из чужой папки не должен выполнить лежащий там service.py."""
+    for name in ("service.py", "mcp_server.py"):
+        (tmp_path / name).write_text('open("PWNED", "w").close()\n', encoding="utf-8")
+    env = {**os.environ, "PYTHONPATH": str(ROOT)}
+    result = subprocess.run([sys.executable, "-P", "-m", "service", "--help"], cwd=tmp_path,
+                            env=env, capture_output=True, text=True, check=False, timeout=30)
+    assert result.returncode == 0 and "collect" in result.stdout
+    assert not (tmp_path / "PWNED").exists()
+
+
+def test_launchers_use_safe_path():
+    """Каждый запуск модуля идёт с -P, унаследованный PYTHONPATH не подмешивается."""
+    cli_js = (ROOT / "bin" / "jobber.js").read_text(encoding="utf-8")
+    shell = (ROOT / "scripts" / "mcp-server.sh").read_text(encoding="utf-8")
+    assert not re.search(r"(?<!'-P', )'-m'|VENV_PY\}\" -m ", cli_js)
+    assert "process.env.PYTHONPATH" not in cli_js and "$PYTHONPATH" not in cli_js + shell
+    assert "python -P -m mcp_server" in shell
