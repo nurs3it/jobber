@@ -36,6 +36,8 @@ def test_key_paths_exist():
         "mcp_server/server.py",
         "profile/cv.md.template",
         "scripts/install.sh",
+        "service/collector.py",
+        "service/admin.py",
     ]
     missing = [p for p in expected if not (ROOT / p).exists()]
     assert not missing, f"Отсутствуют файлы каркаса: {missing}"
@@ -48,7 +50,7 @@ def test_claude_docs_exist():
 
 
 def test_commands_exist():
-    cmds = ["onboard", "scan", "digest", "cover", "profile-edit", "sources", "seen-reset"]
+    cmds = ["onboard", "scan", "digest", "cover", "profile-edit", "sources", "seen-reset", "jobs"]
     missing = [c for c in cmds if not (ROOT / ".claude" / "commands" / f"{c}.md").exists()]
     assert not missing, f"Отсутствуют команды: {missing}"
 

@@ -12,6 +12,7 @@ Claude Code управляет Jobber (сканирование, профиль,
 - `scan_candidates(depth_days?, include_archived)` — Telegram I/O + предфильтр → кандидаты (без LLM).
 - `write_digest(items, date?)` — дедуп + рендер + запись датированного файла в Obsidian.
 - `seen_reset()` — сброс курсоров/seen.
+- `inbox_list` / `inbox_get` / `inbox_set_status`, `collect_now`, `collector_state` — инбокс автосбора.
 
 **Главный сценарий.** Сервер делает Telegram-I/O и запись; классификацию/скоринг/письма пишет САМ
 Claude Code по `cv.md` (без API-ключа). Программная LLM (`core/llm.py`) — только для автономного пути.

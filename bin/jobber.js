@@ -34,6 +34,7 @@ const VENV_BIN = path.join(VENV, process.platform === 'win32' ? 'Scripts' : 'bin
 const VENV_PY = path.join(VENV_BIN, process.platform === 'win32' ? 'python.exe' : 'python');
 const STATE_FILE = path.join(HOME, 'state.json');
 const MCP_WRAPPER = path.join(HOME, 'mcp-server.sh');
+const CLI_WRAPPER = path.join(HOME, 'bin', 'jobber');
 const CLAUDE_HOME = path.join(os.homedir(), '.claude');
 
 // --- Утилиты вывода ---
@@ -190,11 +191,14 @@ async function cmdSetup(flags = {}) {
   }
   ['storage', 'logs', 'profile', path.join('vault', 'Jobber')].forEach((d) => ensureDir(path.join(HOME, d)));
 
-  // 4. Claude Code: команды, агенты, MCP
+  // 4. Обёртка без node: для SSH и launchd, где нет PATH из nvm/brew
+  installCliWrapper();
+
+  // 5. Claude Code: команды, агенты, MCP
   installClaudeAssets();
   installMcp();
 
-  // 5. Состояние
+  // 6. Состояние
   writeState({
     channel: channel(),
     version: PKG.version,
@@ -210,6 +214,7 @@ async function cmdSetup(flags = {}) {
   log(`  1. ${paint(c.cyan, 'jobber login')}      — или в Claude Code: ${paint(c.cyan, '/onboard')} (резюме + ключи + вход в Telegram)`);
   log(`  2. В Claude Code: ${paint(c.cyan, '/scan')} и ${paint(c.cyan, '/digest')}`);
   log(`  3. Расписание дайджеста: ${paint(c.cyan, 'jobber schedule on')}`);
+  log(`  4. Автосбор без LLM: ${paint(c.cyan, 'jobber collector on')}, настройки: ${paint(c.cyan, 'jobber admin')}`);
   log('');
   log(paint(c.dim, `Данные: ${HOME}  ·  Документация: https://github.com/${REPO_SLUG}`));
 }
@@ -220,6 +225,26 @@ function copyIfAbsent(src, dest) {
     fs.copyFileSync(src, dest);
     ok(`Создан ${dest.replace(os.homedir(), '~')}`);
   }
+}
+
+function installCliWrapper() {
+  ensureDir(path.dirname(CLI_WRAPPER));
+  fs.writeFileSync(CLI_WRAPPER, [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    `export JOBBER_HOME="${HOME}"`,
+    `export PYTHONPATH="${PKG_ROOT}\${PYTHONPATH:+:$PYTHONPATH}"`,
+    `exec "${VENV_PY}" -m service "$@"`,
+    '',
+  ].join('\n'));
+  try { fs.chmodSync(CLI_WRAPPER, 0o755); } catch (_) {}
+  ok(`CLI сбора для SSH: ${CLI_WRAPPER}`);
+}
+
+// Команды Python-части: jobber collect | bench | inbox | state | profile | admin | collector.
+function cmdService(args) {
+  requireVenv();
+  process.exit(run(VENV_PY, ['-m', 'service', ...args], { env: venvEnv() }) ? 0 : 1);
 }
 
 function installClaudeAssets() {
@@ -331,6 +356,12 @@ async function cmdRemove(flags) {
   if (which('claude')) capture('claude', ['mcp', 'remove', 'jobber', '-s', 'user']);
   removeClaudeAssets();
 
+  // агент автосбора — пока venv ещё есть
+  if (process.platform === 'darwin' && fs.existsSync(VENV_PY)) {
+    run(VENV_PY, ['-m', 'service', 'scheduler', 'off'], { env: venvEnv(), stdio: 'ignore' });
+  }
+  rmrf(path.dirname(CLI_WRAPPER));
+
   // venv
   rmrf(VENV);
   rmrf(MCP_WRAPPER);
@@ -354,7 +385,7 @@ async function cmdRemove(flags) {
 function removeClaudeAssets() {
   const cmdDir = path.join(CLAUDE_HOME, 'commands');
   const agDir = path.join(CLAUDE_HOME, 'agents');
-  const ours = ['onboard', 'scan', 'digest', 'cover', 'profile-edit', 'sources', 'seen-reset'];
+  const ours = ['onboard', 'scan', 'digest', 'cover', 'profile-edit', 'sources', 'seen-reset', 'jobs'];
   for (const name of ours) rmrf(path.join(cmdDir, name + '.md'));
   rmrf(path.join(agDir, 'matcher.md'));
 }
@@ -377,7 +408,7 @@ function cmdStatus() {
   check('Python 3.11+', !!findPython());
   check('venv', fs.existsSync(VENV_PY));
   const depsOk = fs.existsSync(VENV_PY) &&
-    run(VENV_PY, ['-c', 'import telethon, mcp, pydantic'], { stdio: 'ignore' });
+    run(VENV_PY, ['-c', 'import telethon, mcp, pydantic, starlette, ruamel.yaml'], { stdio: 'ignore' });
   check('Python-зависимости (telethon, mcp, pydantic)', depsOk);
   check('config.yaml', fs.existsSync(path.join(HOME, 'config.yaml')));
   check('.env', fs.existsSync(path.join(HOME, '.env')));
@@ -593,12 +624,20 @@ ${paint(c.bold, 'Работа:')}
   jobber schedule <on|off>      Включить/выключить ежедневный дайджест по расписанию
   jobber mcp                    Запустить MCP-сервер (отладка)
 
+${paint(c.bold, 'Автосбор без LLM:')}
+  jobber collector <on|off|status>   Агент launchd (macOS)
+  jobber collect [--source X]        Один проход сейчас
+  jobber inbox list|show|set         Инбокс вакансий (JSON)
+  jobber state                       Последний обход и ошибки (JSON)
+  jobber bench                       Замер обхода Telegram без записи
+  jobber admin [--port N]            Локальная админка на 127.0.0.1
+
 ${paint(c.bold, 'Инфо:')}
   jobber status                 Проверить окружение (doctor)
   jobber version                Версия и пути
   jobber help                   Эта справка
 
-${paint(c.dim, 'Повседневно: в Claude Code — /onboard, /scan, /digest, /cover, /sources, /profile-edit, /seen-reset')}
+${paint(c.dim, 'Повседневно: в Claude Code — /jobs, /onboard, /scan, /digest, /cover, /sources, /profile-edit, /seen-reset')}
 ${paint(c.dim, `Данные: ${HOME}  ·  Канал версий: ${channel()}  ·  https://github.com/${REPO_SLUG}`)}`);
 }
 
@@ -624,6 +663,11 @@ async function main() {
   // Переопределение канала на лету.
   if (flags.npm) writeState({ channel: 'npm' });
   if (flags.github) writeState({ channel: 'github' });
+
+  if (['collect', 'bench', 'inbox', 'state', 'profile', 'admin'].includes(cmd)) {
+    return cmdService([cmd, ...rawArgs]);
+  }
+  if (cmd === 'collector') return cmdService(['scheduler', ...rawArgs]);
 
   switch (cmd) {
     case undefined:

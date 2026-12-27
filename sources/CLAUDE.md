@@ -4,9 +4,11 @@
 свои данные в доменные модели `core/`.
 
 **Подпапки.**
-- `telegram/` — полная реализация (Telethon, user session). Единственный рабочий источник сейчас.
-- `linkedin/` — заглушка (Фаза 7). Учесть ToS и официальный API.
-- `webboards/` — заглушка (Фаза 7). Предпочитать официальные API/RSS.
+- `telegram/` — полная реализация (Telethon, user session).
+- `web/` — доски вакансий (`source.py` + чистые парсеры `parsers.py`). Только пути, открытые в
+  robots.txt, User-Agent `jobber/1.1`. getmatch не добавлен: его `/api/` закрыт.
+- `linkedin/` — только письма Job Alerts по IMAP в readonly. В сам LinkedIn не ходим.
+- `webboards/` — старая заглушка.
 
 **Как добавить источник.** См. `.claude/docs/adding-a-source.md`: реализовать интерфейс,
 выставить честные capability-флаги, написать маппинг, зарегистрировать в `registry.py`,
