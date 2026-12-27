@@ -1,8 +1,10 @@
 """Локальная админка: настройки, резюме, секреты, инбокс и состояние сбора.
 
 Слушает только 127.0.0.1; с другого Mac — через ``ssh -L 8765:127.0.0.1:8765 mac2``.
-Защита: токен запуска (другие пользователи этого Mac тоже видят 127.0.0.1), проверка Host и
-Origin, CSRF-токен, лимит тела, экранирование чужого текста.
+Защита: другие пользователи и сервисы этого Mac тоже видят 127.0.0.1, поэтому токен запуска
+одноразовый и меняется на отдельную cookie сессии. Cookie не различают порты, так что она
+выдаётся на случайный путь: сервис на соседнем порту этого пути не знает и cookie не получит.
+Плюс проверка Host и Origin, CSRF-токен, лимит тела, экранирование чужого текста.
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ import tempfile
 from html import escape
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 import uvicorn
 from dotenv import dotenv_values
@@ -45,17 +47,22 @@ SECRETS = {
 MESSAGES = {"saved": "Сохранено.", "same": "Изменений нет.", "started": "Сбор запущен.",
             "busy": "Сбор уже идёт.", "status": "Статус изменён.",
             "uploaded": "Резюме загружено. Прежняя версия в cv.md.bak."}
-PAGES = (("/", "Вакансии"), ("/state", "Сбор"), ("/settings", "Настройки"),
-         ("/resume", "Резюме"), ("/secrets", "Секреты"))
+PAGES = (("", "Вакансии"), ("state", "Сбор"), ("settings", "Настройки"),
+         ("resume", "Резюме"), ("secrets", "Секреты"))
 _children: list[subprocess.Popen] = []
 
 
 class Guard:
-    """ASGI-прослойка: локальный Host, токен запуска, свой Origin на запись, лимит тела."""
+    """ASGI-прослойка: локальный Host, вход по токену, свой Origin на запись, лимит тела.
+
+    Приложение видит обычные пути («/settings»), браузер — «/<area>/settings».
+    """
 
     def __init__(self, app: Any, token: str) -> None:
         self.app = app
-        self.token = token
+        self.token: str | None = token  # None после первого входа
+        self.area = secrets.token_urlsafe(16)
+        self.session = secrets.token_urlsafe(32)
 
     async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
         if scope["type"] != "http":
@@ -68,9 +75,11 @@ class Guard:
             hostname = None
         if hostname not in LOOPBACK:
             return await PlainTextResponse("чужой Host", 400)(scope, receive, send)
-        denied = self._authorize(scope, headers, host)
+        denied = self._authorize(scope, headers)
         if denied:
             return await denied(scope, receive, send)
+        path = scope["path"][len(self.area) + 1:]
+        scope = {**scope, "path": path, "raw_path": path.encode()}
         if scope["method"] not in ("GET", "HEAD"):
             if headers.get("origin") != f"http://{host}":
                 return await PlainTextResponse("чужой Origin", 403)(scope, receive, send)
@@ -93,28 +102,30 @@ class Guard:
 
         await self.app(scope, receive, send_secure)
 
-    def _same(self, value: str) -> bool:
-        return hmac.compare_digest(value.encode("utf-8", "replace"), self.token.encode())
-
-    def _authorize(self, scope: dict, headers: dict[str, str], host: str) -> Any:
-        """Ответ, если пускать нельзя. ?token= меняется на cookie и убирается из адреса."""
-        name = "jobber_" + (host.rsplit(":", 1)[1] if host.rsplit(":", 1)[-1].isdigit() else "80")
-        query = parse_qsl(scope.get("query_string", b"").decode("latin-1"),
-                          keep_blank_values=True)
-        given = dict(query).get("token")
-        if given is not None and scope["method"] == "GET" and self._same(given):
-            rest = urlencode([(k, v) for k, v in query if k != "token"])
-            path = "/" + scope["path"].lstrip("/")
-            response = RedirectResponse(path + (f"?{rest}" if rest else ""), status_code=303)
-            response.set_cookie(name, self.token, httponly=True, samesite="strict", path="/")
+    def _authorize(self, scope: dict, headers: dict[str, str]) -> Any:
+        """Ответ, если пускать нельзя. Одноразовый ?token= меняется на cookie сессии."""
+        query = dict(parse_qsl(scope.get("query_string", b"").decode("latin-1")))
+        given = query.get("token")
+        if given is not None and scope["method"] == "GET" and self.token \
+                and _same(given, self.token):
+            self.token = None
+            response = RedirectResponse(f"/{self.area}/", status_code=303)
+            response.set_cookie("jobber", self.session, httponly=True, samesite="strict",
+                                path=f"/{self.area}/")
             response.headers["cache-control"] = "no-store"
             return response
-        for part in headers.get("cookie", "").split(";"):
-            key, _, value = part.strip().partition("=")
-            if key == name and self._same(value):
-                return None
+        if scope["path"].startswith(f"/{self.area}/"):
+            for part in headers.get("cookie", "").split(";"):
+                key, _, value = part.strip().partition("=")
+                if key == "jobber" and _same(value, self.session):
+                    return None
         return PlainTextResponse(
-            "Нет доступа. Откройте ссылку с токеном, напечатанную командой jobber admin.", 403)
+            "Нет доступа. Ссылка с токеном, напечатанная командой jobber admin, одноразовая: "
+            "перезапустите команду и откройте новую.", 403)
+
+
+def _same(given: str, expected: str) -> bool:
+    return hmac.compare_digest(given.encode("utf-8", "replace"), expected.encode())
 
 
 # --- разметка ---
@@ -163,7 +174,7 @@ tbody tr:nth-child(odd){background:#eaf0e9}
 def page(request: Request, title: str, body: str, *, error: str = "",
          status: int = 200, head: str = "") -> HTMLResponse:
     nav = "".join(
-        f'<a href="{href}"{" class=on" if request.url.path == href else ""}>{name}</a>'
+        f'<a href="{href or "./"}"{" class=on" if request.url.path == "/" + href else ""}>{name}</a>'
         for href, name in PAGES)
     message = MESSAGES.get(request.query_params.get("m", ""), "")
     notes = f'<p class="note">{message}</p>' if message else ""
@@ -243,7 +254,7 @@ def _card(request: Request, item: dict[str, Any], current: str) -> str:
         f"<article><h3>{link(item['link'], item['title'] or 'без названия')}</h3>"
         f'<p class="dim">#{item["id"]} · {meta}</p>{extra}'
         f"<details><summary>Текст</summary><pre>{escape(item['text'] or '')}</pre></details>"
-        f'<form method="post" action="/item" class="acts">'
+        f'<form method="post" action="item" class="acts">'
         f"{hidden(request, id=item['id'], back=current)}{buttons}</form></article>")
 
 
@@ -254,7 +265,7 @@ async def inbox_page(request: Request) -> HTMLResponse:
     box = Inbox()
     counts = box.counts()
     tabs = "".join(
-        f'<a href="/?status={code}"{" class=on" if code == current else ""}>'
+        f'<a href="./?status={code}"{" class=on" if code == current else ""}>'
         f"{label} {counts[code]}</a>" for code, label in STATUSES.items())
     items = box.list(current, 200)
     body = "".join(_card(request, i, current) for i in items) or (
@@ -272,7 +283,7 @@ async def set_status(request: Request):
         Inbox().set_status(int(str(form.get("id"))), str(form.get("status")))
     except (ValueError, OverflowError):
         return PlainTextResponse("неверные данные", 400)
-    return back(f"/?status={current}&m=status")
+    return back(f"./?status={current}&m=status")
 
 
 # --- состояние сбора ---
@@ -317,7 +328,7 @@ async def state_page(request: Request) -> HTMLResponse:
         f"<p>Автосбор: {'включён' if enabled else 'выключен в настройках'}. "
         f"Агент launchd: {'работает' if agent['loaded'] else 'не установлен'}"
         f"{'' if agent['loaded'] else ' (jobber collector on)'}.</p>"
-        f'<form method="post" action="/run">{hidden(request)}'
+        f'<form method="post" action="run">{hidden(request)}'
         f'<button class="main">Запустить сейчас</button></form>'
         f"<p>{'Сейчас идёт сбор, страница обновляется сама.' if running else ''}</p>"
         '<div class="scroll"><table><thead><tr><th>Источник</th><th>Закончил (UTC)</th>'
@@ -330,9 +341,9 @@ async def run_now(request: Request):
     if await checked_form(request) is None:
         return FORBIDDEN
     if is_running():
-        return back("/state?m=busy")
+        return back("state?m=busy")
     start_collect()
-    return back("/state?m=started")
+    return back("state?m=started")
 
 
 # --- настройки ---
@@ -367,7 +378,7 @@ def _settings(request: Request, error: str = "") -> HTMLResponse:
         "<small>обязателен при смене IMAP-сервера</small></label>"
         '<input type="password" name="imap_password" id="imap_password" autocomplete="off">'
         "</div>")
-    body = (f'<form method="post" action="/settings">{hidden(request)}{"".join(parts)}'
+    body = (f'<form method="post" action="settings">{hidden(request)}{"".join(parts)}'
             '<div class="acts"><button class="main">Сохранить</button></div></form>')
     return page(request, "Настройки", body, error=error, status=400 if error else 200)
 
@@ -387,15 +398,17 @@ async def settings_page(request: Request):
         # иначе сохранённый пароль уйдёт на новый сервер
         return _settings(request, "Сменили IMAP-сервер: введите пароль приложения заново.")
     if not updates and not password:
-        return back("/settings?m=same")
+        return back("settings?m=same")
     if password:
         try:
-            update_env({"LINKEDIN_IMAP_PASSWORD": password})
+            host = updates.get("sources.linkedin.imap_host") or get_value(
+                load_config(), "sources.linkedin.imap_host")
+            update_env({"LINKEDIN_IMAP_PASSWORD": password, "LINKEDIN_IMAP_HOST": str(host)})
         except ValueError:
             return _settings(request, "Пароль с переносом строки.")
     if updates:
         save_config(updates)
-    return back("/settings?m=saved")
+    return back("settings?m=saved")
 
 
 # --- резюме ---
@@ -403,11 +416,11 @@ async def settings_page(request: Request):
 def _resume(request: Request, error: str = "") -> HTMLResponse:
     cv = DEFAULT_CV_PATH.read_text(encoding="utf-8") if DEFAULT_CV_PATH.exists() else ""
     body = (
-        '<form method="post" action="/upload" enctype="multipart/form-data">'
+        '<form method="post" action="upload" enctype="multipart/form-data">'
         f'{hidden(request)}<p>PDF, DOCX, TXT или MD до 5 МБ. Текст файла заменит cv.md.</p>'
         '<div class="acts"><input type="file" name="file" accept=".pdf,.docx,.txt,.md" required>'
         "<button>Загрузить</button></div></form><h2>cv.md</h2>"
-        f'<form method="post" action="/resume">{hidden(request)}'
+        f'<form method="post" action="resume">{hidden(request)}'
         f'<textarea class="cv" name="cv">{escape(cv)}</textarea>'
         '<div class="acts"><button class="main">Сохранить</button></div></form>')
     return page(request, "Резюме", body, error=error, status=400 if error else 200)
@@ -423,7 +436,7 @@ async def resume_page(request: Request):
     if not text.strip():
         return _resume(request, "Пустое резюме не сохраняю.")
     write_cv_markdown(text, DEFAULT_CV_PATH)
-    return back("/resume?m=saved")
+    return back("resume?m=saved")
 
 
 async def upload(request: Request):
@@ -447,7 +460,7 @@ async def upload(request: Request):
     if not text.strip():
         return _resume(request, "В файле нет текста (возможно, это скан).")
     write_cv_markdown(text, DEFAULT_CV_PATH)
-    return back("/resume?m=uploaded")
+    return back("resume?m=uploaded")
 
 
 # --- секреты: значения не показываются, только записываются ---
@@ -459,12 +472,15 @@ async def secrets_page(request: Request):
             return FORBIDDEN
         updates = {k: str(form.get(k)).strip() for k in SECRETS if str(form.get(k) or "").strip()}
         if not updates:
-            return back("/secrets?m=same")
+            return back("secrets?m=same")
+        if "LINKEDIN_IMAP_PASSWORD" in updates:  # пароль действует только для этого сервера
+            updates["LINKEDIN_IMAP_HOST"] = str(
+                get_value(load_config(), "sources.linkedin.imap_host"))
         try:
             update_env(updates)
         except ValueError:
             return PlainTextResponse("значение с переносом строки", 400)
-        return back("/secrets?m=saved")
+        return back("secrets?m=saved")
     current = dotenv_values(env_path()) if env_path().exists() else {}
     rows = "".join(
         f'<div class="row"><label for="{key}">{label}<small>'
@@ -473,7 +489,7 @@ async def secrets_page(request: Request):
         for key, label in SECRETS.items())
     body = ("<p>Пустое поле не меняет значение. Код Telegram и пароль 2FA вводятся только "
             "в терминале: jobber login.</p>"
-            f'<form method="post" action="/secrets">{hidden(request)}{rows}'
+            f'<form method="post" action="secrets">{hidden(request)}{rows}'
             '<div class="acts"><button class="main">Сохранить</button></div></form>')
     return page(request, "Секреты", body)
 
@@ -497,6 +513,7 @@ def create_app(token: str | None = None) -> Any:
 
 def serve(port: int) -> None:
     token = secrets.token_urlsafe(32)  # новый на каждый запуск, в логи не пишется
-    print(f"Админка: http://127.0.0.1:{port}/?token={token}  (остановить: Ctrl+C)", flush=True)
+    print(f"Админка: http://127.0.0.1:{port}/?token={token}\n"
+          "Ссылка одноразовая. Остановить: Ctrl+C", flush=True)
     uvicorn.run(create_app(token), host="127.0.0.1", port=port, log_level="warning",
                 access_log=False)

@@ -11,7 +11,8 @@ from email.message import EmailMessage
 
 import pytest
 
-from core.config import load_config
+from core.config import load_config, update_env
+from core.paths import env_path
 from sources.linkedin import source as linkedin
 from sources.linkedin.source import LinkedInSource, parse_alert
 from sources.web import parsers
@@ -161,8 +162,7 @@ def test_imap_verifies_certificate(monkeypatch):
             seen.update(kwargs)
             raise OSError("стоп")
 
-    monkeypatch.setenv("LINKEDIN_IMAP_USER", "u")
-    monkeypatch.setenv("LINKEDIN_IMAP_PASSWORD", "p")
+    update_env({"LINKEDIN_IMAP_USER": "u", "LINKEDIN_IMAP_PASSWORD": "p"})
     monkeypatch.setattr(linkedin.imaplib, "IMAP4_SSL", Box)
     with pytest.raises(OSError):
         linkedin._fetch_mail({}, NOW)
@@ -207,3 +207,27 @@ def test_mcp_collect_now_refuses_disabled_source():
 
     result = asyncio.run(server.collect_now("remotive"))
     assert "выключен" in result["error"]
+
+
+def test_imap_password_is_bound_to_host(monkeypatch):
+    used = []
+
+    class Box:
+        def __init__(self, host, **_kwargs):
+            used.append(host)
+            raise OSError("стоп")
+
+    env_path().unlink(missing_ok=True)
+    monkeypatch.setenv("LINKEDIN_IMAP_PASSWORD", "старый-из-окружения")
+    monkeypatch.setattr(linkedin.imaplib, "IMAP4_SSL", Box)
+    with pytest.raises(RuntimeError, match="нет LINKEDIN"):
+        linkedin._fetch_mail({}, NOW)
+    update_env({"LINKEDIN_IMAP_USER": "u", "LINKEDIN_IMAP_PASSWORD": "p"})
+    with pytest.raises(RuntimeError, match="другого сервера"):
+        linkedin._fetch_mail({"imap_host": "imap.other.test"}, NOW)
+    assert used == []
+    update_env({"LINKEDIN_IMAP_HOST": "imap.other.test"})
+    with pytest.raises(OSError):
+        linkedin._fetch_mail({"imap_host": "imap.other.test"}, NOW)
+    assert used == ["imap.other.test"]
+    env_path().unlink()

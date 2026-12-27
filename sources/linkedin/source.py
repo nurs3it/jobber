@@ -11,7 +11,6 @@ import asyncio
 import email
 import imaplib
 import logging
-import os
 import re
 import ssl
 from collections.abc import AsyncIterator, Callable
@@ -20,11 +19,15 @@ from email.message import Message
 from email.utils import parsedate_to_datetime
 from typing import Any
 
+from dotenv import dotenv_values
+
 from core.interfaces import Capabilities
 from core.models import Dialog, DialogKind, RawMessage
+from core.paths import env_path
 from sources.web.html import Node, parse
 
 log = logging.getLogger("jobber")
+DEFAULT_HOST = "imap.gmail.com"
 _JOB = re.compile(r"linkedin\.com/(?:comm/)?jobs/view/(?:[^/?\s\"]*?-)?(\d{6,})")
 
 
@@ -71,15 +74,21 @@ def _context(root: Node, link: Node) -> str:
 
 
 def _fetch_mail(cfg: dict[str, Any], since: datetime) -> list[bytes]:
-    user = os.getenv("LINKEDIN_IMAP_USER")
-    password = os.getenv("LINKEDIN_IMAP_PASSWORD")
+    # Из файла, а не из окружения: load_dotenv не перезаписывает уже загруженный старый пароль.
+    env = dotenv_values(env_path()) if env_path().exists() else {}
+    user, password = env.get("LINKEDIN_IMAP_USER"), env.get("LINKEDIN_IMAP_PASSWORD")
     if not (user and password):
         raise RuntimeError("нет LINKEDIN_IMAP_USER / LINKEDIN_IMAP_PASSWORD в .env")
+    host = str(cfg.get("imap_host") or DEFAULT_HOST)
+    bound = env.get("LINKEDIN_IMAP_HOST") or DEFAULT_HOST
+    if host.strip().lower() != bound.strip().lower():
+        raise RuntimeError("пароль IMAP введён для другого сервера: задайте его заново "
+                           "(jobber admin) или укажите LINKEDIN_IMAP_HOST в .env")
     months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
     date = f"{since.day:02d}-{months[since.month - 1]}-{since.year}"
     sender = str(cfg.get("sender", "jobalerts-noreply@linkedin.com")).replace('"', "")
     box = imaplib.IMAP4_SSL(
-        str(cfg.get("imap_host", "imap.gmail.com")), timeout=30,
+        host, timeout=30,
         ssl_context=ssl.create_default_context())  # без него сертификат не проверяется
     try:
         box.login(user, password)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from starlette.testclient import TestClient
 
@@ -19,8 +21,8 @@ ORIGIN = {"origin": BASE}
 def client():
     app = create_app("test-token")
     test = TestClient(app, base_url=BASE, follow_redirects=False)
-    test.cookies.set("jobber_8765", "test-token")
-    test.cookies.set("jobber_9999", "test-token")
+    area = test.get("/?token=test-token").headers["location"]
+    test.base_url = BASE + area  # дальше пути тестов считаются от /<area>/
     test.csrf = app.state.csrf
     return test
 
@@ -137,16 +139,29 @@ def test_without_token_nothing_is_served():
         assert test.get(path).status_code == 403, path
     assert test.post("/run", headers=ORIGIN, data={}).status_code == 403
 
-    first = test.get("/settings?token=secret-token&m=saved")
-    assert first.status_code == 303 and first.headers["location"] == "/settings?m=saved"
-    cookie = first.headers["set-cookie"].lower()
-    assert "httponly" in cookie and "samesite=strict" in cookie
-    assert test.get("/settings").status_code == 200
+
+def test_launch_token_is_single_use_and_not_stored_in_cookie():
+    app = create_app("secret-token")
+    test = TestClient(app, base_url=BASE, follow_redirects=False)
+    first = test.get("/?token=secret-token")
+    assert first.status_code == 303
+    cookie = first.headers["set-cookie"]
+    area = first.headers["location"]
+    assert "secret-token" not in cookie and "httponly" in cookie.lower()
+    assert "samesite=strict" in cookie.lower() and f"Path={area}" in cookie
+    assert len(area) > 16 and test.get(area + "settings").status_code == 200
+    assert test.get("/settings").status_code == 403  # вне случайного пути cookie не действует
+
+    other = TestClient(app, base_url=BASE, follow_redirects=False)
+    assert other.get("/?token=secret-token").status_code == 403
+    assert other.get(area).status_code == 403
 
 
-def test_token_works_through_remapped_port():
-    test = TestClient(create_app("t"), base_url="http://localhost:9001", follow_redirects=True)
-    assert test.get("/?token=t").status_code == 200
+def test_links_are_relative_to_session_path():
+    test = TestClient(create_app("t"), base_url="http://localhost:9001")  # ssh -L на другой порт
+    page = test.get("/?token=t")
+    assert page.status_code == 200
+    assert not re.search(r'(href|action)="/', page.text)
 
 
 def test_broken_url_does_not_break_inbox(client):
