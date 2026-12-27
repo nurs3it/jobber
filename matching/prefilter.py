@@ -31,6 +31,11 @@ def _pattern(term: str) -> re.Pattern[str]:
     return re.compile(head + re.escape(term) + tail)
 
 
+def _norm(text: str) -> str:
+    """Нижний регистр, «ё» как «е», переносы и неразрывные пробелы как один пробел."""
+    return " ".join(text.lower().replace("ё", "е").split())
+
+
 def _find(text: str, terms: list[str] | None) -> str | None:
     for term in terms or []:
         term = str(term).strip()
@@ -61,19 +66,22 @@ def evaluate(
     if not pf.get("enabled", True):
         return True, ""
 
-    text = " ".join([message.title or "", message.company or "", message.text or "",
-                     *message.tags]).lower().replace("ё", "е")
-    if not text.strip():
+    text = _norm(" ".join([message.title or "", message.company or "", message.text or "",
+                           *message.tags]))
+    if not text:
         return False, EMPTY
 
     roles = role_terms(config)
     role_area = text
     if job_board:
-        role_area = " ".join([message.title or "", *message.tags]).lower().replace("ё", "е")
+        role_area = _norm(" ".join([message.title or "", *message.tags]))
     has_role = not roles or _find(role_area, roles) is not None
     has_hire = job_board or _find(text, pf.get("hire_signals")) is not None
     if not has_role:
         return False, NO_ROLE
+    noise = None if job_board else _find(text, pf.get("noise_markers"))
+    if noise:
+        return False, f"не вакансия: {noise}"
     if not has_hire:
         return False, NO_HIRE
 
@@ -95,7 +103,7 @@ def half_match(message: RawMessage, config: dict[str, Any], reason: str) -> bool
     """Есть ли в отсеянном хоть половина правила (роль или найм): такое стоит сохранить."""
     if reason not in (NO_ROLE, NO_HIRE):
         return reason != EMPTY
-    text = (message.text or "").lower().replace("ё", "е")
+    text = _norm(message.text or "")
     if reason == NO_HIRE:
         return bool(role_terms(config))
     return _find(text, config.get("prefilter", {}).get("hire_signals")) is not None

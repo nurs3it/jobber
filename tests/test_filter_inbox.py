@@ -52,6 +52,52 @@ def test_accepted(config, text):
     assert evaluate(msg(text), config) == (True, "")
 
 
+@pytest.mark.parametrize("text", [
+    # карточка агрегатора: слова «вакансия» нет, есть компания, город, уровень и описание
+    "💼 Frontend Developer Middle\n\n🏢 Ромашка\n📍 Удалённо из Казахстана\n"
+    "👨‍💻 Middle · 2–4 года\n\n📝 Разработка SPA-приложений на React",
+    "Middle Frontend Developer | Алматы\nОбязанности:\n- Развивать личный кабинет",
+    "Middle Frontend Developer | Алматы\nНегізгі міндеттері:\n- Жеке кабинетті дамыту",
+    "Frontend Developer\nТалаптар:\n- React, 3 жыл тәжірибе",
+    "Ищем React разработчика. Продукт: сервис, где есть подборка товаров для покупателя",
+])
+def test_vacancy_formats_accepted(config, text):
+    assert evaluate(msg(text), config) == (True, "")
+
+
+@pytest.mark.parametrize("text, marker", [
+    ("Подборка Frontend-вакансий\n\n- React Developer в Ромашка", "подборка frontend"),
+    ("Подборка вакансий из бигтеха\n- Frontend в Ромашка", "подборка вакансий"),
+    ("Закрылись:\n⊗ Ромашка\nНовые:\n✅ Лютик – Frontend-разработчик в команду", "закрылись:"),
+    ("Разработчики\n\n🏢 Ромашка — 10 позиций\n• Frontend Engineer — Berlin", "позиций •"),
+    ("#вакансия закрыта\nДолжность: Frontend разработчик", "вакансия закрыта"),
+    ("5 офферов за неделю 🔥 React, удалёнка, зарплата 250", "офферов"),
+    ("Ищем спикеров на митап про React", "ищем спикеров"),
+])
+def test_not_a_vacancy(config, text, marker):
+    assert evaluate(msg(text), config) == (False, f"не вакансия: {marker}")
+
+
+def test_mentor_offer_story_is_not_hiring(config):
+    story = msg("Мой ученик получил оффер на React, готовились три месяца")
+    assert evaluate(story, config) == (False, "нет признака найма")
+
+
+def test_job_seeker_phrase(config):
+    seeker = msg("Нахожусь в поиске работы, Frontend Developer. Зарплата от 200к")
+    assert evaluate(seeker, config) == (False, "резюме соискателя: в поиске работы")
+
+
+def test_phrase_split_by_line_break_or_nbsp_matches(config):
+    assert evaluate(msg("React-разработчик, открыта\nпозиция"), config)[0]
+    assert evaluate(msg("React-разработчик, открыта\u00a0позиция"), config)[0]
+
+
+def test_noise_markers_do_not_apply_to_job_boards(config):
+    vacancy = msg("Раздел «Подборка вакансий» на сайте", title="React developer")
+    assert evaluate(vacancy, config, job_board=True) == (True, "")
+
+
 def test_job_board_needs_role_in_title_only(config):
     assert evaluate(msg("описание", title="React developer"), config, job_board=True)[0]
     sales = msg("мы пишем на React", title="Sales manager")
