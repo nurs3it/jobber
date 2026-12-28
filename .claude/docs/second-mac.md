@@ -3,8 +3,6 @@
 Jobber собирает вакансии сам, без LLM. Разбирает их Claude на любом Mac командой `/jobs`.
 Код ставится в `~/jobber-app`: **не** в Documents, Desktop или Downloads, туда launchd не пускают.
 
-Пока PR не влит, после `git clone` выполните `git -C ~/jobber-app checkout feat/inbox-collector-admin`.
-
 ## 1. Программы
 
 ```bash

@@ -160,7 +160,7 @@ def himalayas(body: str) -> list[Job]:
             text=f"Location: {where}\n{to_text(row.get('description', ''))}",
             date=_epoch(row.get("pubDate")), tags=row.get("categories") or [])
 
-    return _each(json.loads(body).get("jobs", []), build)
+    return _each(json.loads(body)["jobs"], build)
 
 
 # --- hirehi: публичные список и страница вакансии. Отклик и контакты не открываем. ---

@@ -81,7 +81,10 @@ SECTIONS: list[tuple[str, list[Field]]] = [
     ("Хабр Карьера", _source("habr", _queries("habr", "поисковые запросы"))),
     ("geekjob", _source("geekjob")),
     ("djinni", _source("djinni", _queries("djinni", "primary_keyword"))),
-    ("Himalayas", _source("himalayas", _queries("himalayas", "поисковые запросы"))),
+    ("Himalayas", _source(
+        "himalayas", _queries("himalayas", "поисковые запросы"),
+        Field("sources.himalayas.country", "страна", "opt",
+              hint="код, например KZ: только вакансии, открытые для неё"))),
     ("We Work Remotely", _source("weworkremotely", _queries("weworkremotely", "категории RSS"))),
     ("Remote OK", _source("remoteok")),
     ("Remotive", _source("remotive", _queries("remotive", "категории"))),

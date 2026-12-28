@@ -113,6 +113,50 @@ def test_hirehi_opens_page_only_for_new_matching():
     assert collect(source) == [] and len(urls) == 1
 
 
+def himalayas_page(*ids):
+    return json.dumps({"jobs": [{"guid": i, "title": "React dev"} for i in ids]})
+
+
+def himalayas_source(pages, **cfg):
+    """pages: ответы по порядку запросов, дальше пусто."""
+    urls = []
+
+    def fetch(url):
+        urls.append(url)
+        return pages[len(urls) - 1] if len(urls) <= len(pages) else himalayas_page()
+
+    config = load_config()
+    config["sources"]["himalayas"] = {"queries": ["react"], **cfg}
+    return WebSource("himalayas", config, fetcher=fetch), urls
+
+
+def test_himalayas_country_reads_all_pages():
+    source, urls = himalayas_source([himalayas_page("a"), himalayas_page("b")], country="KZ")
+    assert [m.message_id for m in collect(source)] == ["a", "b"]
+    base = "https://himalayas.app/jobs/api/search?q=react&sort=recent&country=KZ"
+    assert urls == [base, f"{base}&page=2", f"{base}&page=3"]
+
+
+def test_himalayas_country_page_limit():
+    source, urls = himalayas_source([himalayas_page(str(i)) for i in range(50)], country="KZ")
+    collect(source)
+    assert len(urls) == 5
+
+
+def test_himalayas_empty_country_result_is_not_an_error():
+    source, urls = himalayas_source([], country="KZ", queries=["vue", "react"])
+    assert collect(source) == [] and len(urls) == 2
+    source, _ = himalayas_source(['{"error": "x"}'], country="KZ")
+    with pytest.raises(KeyError):
+        collect(source)
+
+
+def test_himalayas_without_country_reads_one_page():
+    source, urls = himalayas_source([himalayas_page("a"), himalayas_page("b")])
+    collect(source)
+    assert urls == ["https://himalayas.app/jobs/api/search?q=react&sort=recent"]
+
+
 def alert():
     mail = EmailMessage()
     mail["Date"] = "Sun, 27 Dec 2026 10:00:00 +0000"
