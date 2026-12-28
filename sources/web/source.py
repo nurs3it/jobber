@@ -24,6 +24,7 @@ log = logging.getLogger("jobber")
 USER_AGENT = "jobber/1.1"
 MAX_BYTES = 8 * 1024 * 1024
 DELAY = 2.0  # между запросами к одному сайту, секунды
+MAX_PAGES = 5  # страниц на запрос, если выдача листается
 
 # имя → (шаблон адреса списка, разбор списка)
 SITES: dict[str, tuple[str, Callable]] = {
@@ -113,6 +114,23 @@ class WebSource:
             return [template]
         return [template.format(quote(str(q), safe="")) for q in self._cfg.get("queries") or []]
 
+    async def _lists(self) -> AsyncIterator[list[Job]]:
+        """Списки вакансий по запросам. С фильтром страны (himalayas) читаем все страницы:
+        выдача короткая и отсортирована по дате не строго."""
+        parse = SITES[self.name][1]
+        country = self._cfg.get("country") if self.name == "himalayas" else None
+        for url in self._urls():
+            if country:
+                url += f"&country={quote(str(country), safe='')}"
+            for page in range(1, (MAX_PAGES if country else 1) + 1):
+                body = await self._get(url if page == 1 else f"{url}&page={page}")
+                jobs = parse(body, datetime.now(UTC)) if self.name == "geekjob" else parse(body)
+                if not jobs and country:
+                    break  # страницы кончились или для страны ничего нет
+                if not jobs:
+                    raise ValueError("в ответе нет вакансий: возможно, сайт сменил разметку")
+                yield jobs
+
     async def search(self, query: str) -> AsyncIterator[RawMessage]:  # pragma: no cover
         raise NotImplementedError("поиск не поддерживается")
         yield
@@ -120,15 +138,10 @@ class WebSource:
     async def iter_new_messages(
         self, dialog: Dialog, cursor: str | None, *, since: datetime | None = None
     ) -> AsyncIterator[RawMessage]:
-        parse = SITES[self.name][1]
         detail = DETAILS.get(self.name)
         budget = int(self._cfg.get("max_details", 15))
         seen: set[str] = set()
-        for url in self._urls():
-            body = await self._get(url)
-            jobs = (parse(body, datetime.now(UTC)) if self.name == "geekjob" else parse(body))
-            if not jobs:
-                raise ValueError("в ответе нет вакансий: возможно, сайт сменил разметку")
+        async for jobs in self._lists():
             for job in jobs:
                 if not job.id or job.id in seen or self.known(job.id):
                     continue

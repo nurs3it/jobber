@@ -41,6 +41,7 @@ sources:
     enabled: true
     interval_minutes: 180
     queries: [react]
+    country: null              # код страны, например KZ: только вакансии, открытые для неё
   weworkremotely:
     enabled: true
     interval_minutes: 180
