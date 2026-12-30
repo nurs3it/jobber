@@ -55,6 +55,48 @@ sources:
     enabled: false
     interval_minutes: 360
     queries: [software-dev]
+  # --- Доски компаний: официальные публичные API, каждый запрос — адрес доски одной компании ---
+  # Адрес виден в ссылке на вакансию: jobs.ashbyhq.com/<адрес>/…, jobs.lever.co/<адрес>/…,
+  # boards.greenhouse.io/<адрес>/… Вакансия висит, пока открыта, поэтому глубина больше обычной.
+  greenhouse:
+    enabled: true
+    interval_minutes: 720
+    depth_days: 60
+    queries:
+      [canonical, gitlab, nebius, grafanalabs, wheely, binance, cloudflare, elastic, mongodb,
+       netlify, sourcegraph91, planetscale, storyblok, jetbrains, wrike, consensys, okx, bybit,
+       ondofinance, alpaca, xapo61, realtimeboardglobal, wikimedia, mozilla, tailscale,
+       customerio, fingerprint, speechify, stackblitz, lightningai, openzeppelin, fivetran,
+       swordhealth, logos]
+  ashby:
+    enabled: true
+    interval_minutes: 720
+    depth_days: 60
+    queries:
+      [supabase, posthog, linear, clickhouse, n8n, zapier, buffer, temporal, railway, livekit,
+       oyster, sanity, pandadoc, manychat, kraken.com, phantom, nethermind, matter-labs,
+       elevenlabs, cohere, synthesia, deepgram, runpod, percona, helpscout, resend, attio, kit,
+       camunda, readdle, restream, scalar, chromatic, wormholelabs, welltech, testgorilla,
+       solidgate, hostinger, paymentology, dune]
+  lever:
+    enabled: true
+    interval_minutes: 720
+    depth_days: 60
+    queries:
+      [toptal, binance, xsolla, metabase, superside, offchainlabs, ethena, certik, kinsta]
+  hackernews:                  # свежая ветка «Ask HN: Who is hiring?», выходит раз в месяц
+    enabled: true
+    interval_minutes: 720
+    depth_days: 31
+  web3career:
+    enabled: true
+    interval_minutes: 360
+    depth_days: 30
+    queries: [front-end]       # web3.career/<раздел>+remote-jobs
+  ycombinator:                 # стартапы Y Combinator, только удалённые
+    enabled: true
+    interval_minutes: 720
+    queries: [software-engineer]   # ycombinator.com/jobs/role/<роль>/remote
   # --- LinkedIn: только разбор писем Job Alerts из вашей почты (IMAP, на чтение) ---
   linkedin:
     enabled: false

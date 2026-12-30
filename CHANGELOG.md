@@ -1,5 +1,11 @@
 # Изменения
 
+## Не выпущено
+
+- Новые источники: доски компаний на Greenhouse, Ashby и Lever (список компаний в `queries`),
+  ветка Hacker News «Who is hiring?», web3.career и Y Combinator.
+- Настройка `depth_days` у источника: своя глубина вместо общей `first_pass.depth_days`.
+
 ## 1.1.2 — Himalayas по стране
 
 - Himalayas: настройка `sources.himalayas.country` (код страны, например `KZ`). Приходят только

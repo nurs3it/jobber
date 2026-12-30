@@ -177,7 +177,8 @@ async def _scan(
     cfg = config.get("sources", {}).get(name, {})
     board = name != "telegram"
     exclude = {str(x).lstrip("@").lower() for x in cfg.get("exclude_dialogs") or []}
-    depth = int(config.get("first_pass", {}).get("depth_days", 14))
+    # На доске компании вакансия открыта, пока висит, поэтому глубину можно задать источнику.
+    depth = int(cfg.get("depth_days") or config.get("first_pass", {}).get("depth_days", 14))
     first_since = since or datetime.now(UTC) - timedelta(days=depth)
     if include_archived is None:
         include_archived = bool(cfg.get("include_archived", True))

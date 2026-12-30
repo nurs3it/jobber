@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import logging
 import re
@@ -161,6 +162,121 @@ def himalayas(body: str) -> list[Job]:
             date=_epoch(row.get("pubDate")), tags=row.get("categories") or [])
 
     return _each(json.loads(body)["jobs"], build)
+
+
+# --- Доски компаний: публичные API Greenhouse, Ashby и Lever, одна доска — одна компания. ---
+
+def _where(*places: str | None) -> str:
+    return "Location: " + ", ".join(dict.fromkeys(p for p in places if p))
+
+
+def _slug(url: str) -> str | None:
+    """Ashby и Lever не пишут компанию: берём её из адреса доски."""
+    parts = url.split("/")
+    return parts[3] if len(parts) > 4 else None
+
+
+def greenhouse(body: str) -> list[Job]:
+    def build(row: dict) -> Job:
+        return Job(
+            id=str(row["id"]), title=row["title"], company=row.get("company_name"),
+            link=row.get("absolute_url", ""),
+            text=f"{_where((row.get('location') or {}).get('name'))}\n"
+                 f"{to_text(html.unescape(row.get('content') or ''))}",
+            date=_date(row.get("first_published") or row.get("updated_at")))
+
+    return _each(json.loads(body)["jobs"], build)
+
+
+def ashby(body: str) -> list[Job]:
+    def build(row: dict) -> Job | None:
+        if not row.get("isListed", True):
+            return None
+        places = [p.get("location") for p in row.get("secondaryLocations") or []]
+        where = _where(row.get("location"), *places, "remote" if row.get("isRemote") else None)
+        return Job(
+            id=row["id"], title=row["title"], company=_slug(row["jobUrl"]), link=row["jobUrl"],
+            salary=(row.get("compensation") or {}).get("compensationTierSummary"),
+            text=f"{where}\n{row.get('descriptionPlain') or ''}", date=_date(row.get("publishedAt")))
+
+    return _each(json.loads(body)["jobs"], build)
+
+
+def lever(body: str) -> list[Job]:
+    def build(row: dict) -> Job:
+        cats, pay = row.get("categories") or {}, row.get("salaryRange") or {}
+        where = _where(*(cats.get("allLocations") or [cats.get("location")]),
+                       row.get("workplaceType"))
+        lists = [f"{x.get('text', '')}\n{to_text(x.get('content', ''))}"
+                 for x in row.get("lists") or []]
+        return Job(
+            id=row["id"], title=row["text"], company=_slug(row["hostedUrl"]),
+            link=row["hostedUrl"], date=_epoch((row.get("createdAt") or 0) // 1000 or None),
+            salary=f"{pay.get('min')}–{pay.get('max')} {pay.get('currency')}" if pay else None,
+            text="\n".join([where, row.get("descriptionPlain") or "", *lists]))
+
+    return _each(json.loads(body), build)
+
+
+# --- Hacker News: ежемесячная ветка «Who is hiring?», вакансия — комментарий верхнего уровня. ---
+
+def hn_story(body: str) -> str:
+    """Номер самой свежей ветки (выдача отсортирована по дате)."""
+    return next(str(row["objectID"]) for row in json.loads(body)["hits"]
+                if "who is hiring" in row["title"].lower())
+
+
+def hackernews(body: str, story: str) -> list[Job]:
+    def build(row: dict) -> Job | None:
+        if str(row.get("parent_id")) != story or not row.get("comment_text"):
+            return None  # ответ на чужую вакансию
+        text = to_text(row["comment_text"])
+        title = text.split("\n", 1)[0][:200]
+        return Job(
+            id=row["objectID"], title=title, text=text, date=_epoch(row.get("created_at_i")),
+            company=title.split("|")[0].strip() if "|" in title else None,
+            link=f"https://news.ycombinator.com/item?id={row['objectID']}")
+
+    return _each(json.loads(body)["hits"], build)
+
+
+def web3career(body: str) -> list[Job]:
+    def build(row: Any) -> Job | None:
+        href = next((n.attrs["href"] for n in row.walk()
+                     if n.tag == "a" and n.attrs.get("href")), "")
+        if not _own_path(href):
+            return None
+        heads = {n.tag: n.text() for n in row.walk() if n.tag in ("h2", "h3")}
+        when = next((n.attrs.get("datetime") for n in row.walk() if n.tag == "time"), None)
+        tags = [n.text() for n in row.find_all("my-badge")]
+        place = row.first_text("job-location-mobile")
+        return Job(
+            id=row.attrs["data-jobid"], title=heads["h2"], company=heads.get("h3"),
+            link=f"https://web3.career{href}", salary=row.first_text("text-salary") or None,
+            date=_date(when), tags=tags, text=f"{_where(place)}\n{', '.join(tags)}")
+
+    return _each((n for n in parse(body).find_all("table_row") if "data-jobid" in n.attrs), build)
+
+
+def ycombinator(body: str) -> list[Job]:
+    """Даты на странице только словами («4 months»), поэтому датой считается день находки."""
+    page = re.search(r'data-page="([^"]+)"', body)
+    if not page:
+        return []
+
+    def build(row: dict) -> Job | None:
+        if not _own_path(row.get("url", "")):
+            return None
+        tags = row.get("skills") or []
+        about = [_where(row.get("location")), row.get("companyOneLiner"), row.get("roleSpecificType"),
+                 f"Visa: {row['visa']}" if row.get("visa") else None,
+                 f"Experience: {row['minExperience']}" if row.get("minExperience") else None]
+        return Job(
+            id=str(row["id"]), title=row["title"].strip(), company=row.get("companyName"),
+            link=f"https://www.ycombinator.com{row['url']}", salary=row.get("salaryRange") or None,
+            text="\n".join(filter(None, about)), tags=tags)
+
+    return _each(json.loads(html.unescape(page.group(1)))["props"]["jobPostings"], build)
 
 
 # --- hirehi: публичные список и страница вакансии. Отклик и контакты не открываем. ---

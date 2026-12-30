@@ -44,7 +44,8 @@ jobber inbox list        # новые вакансии (JSON)
 
 Разбор в Claude Code: `/jobs` (или `/jobs <ssh-хост>` для другого Mac). Источники кроме Telegram:
 hirehi.ru, Хабр Карьера, geekjob, djinni, Himalayas, We Work Remotely, Remote OK, Remotive
-(выключен), письма LinkedIn Job Alerts (выключены). Установка на всегда включённый Mac:
+(выключен), доски компаний на Greenhouse, Ashby и Lever, ветка Hacker News «Who is hiring?»,
+web3.career, Y Combinator, письма LinkedIn Job Alerts (выключены). Установка на всегда включённый Mac:
 [`.claude/docs/second-mac.md`](.claude/docs/second-mac.md). Изменения: [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Команды CLI

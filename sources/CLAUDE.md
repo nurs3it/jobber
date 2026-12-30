@@ -7,6 +7,8 @@
 - `telegram/` — полная реализация (Telethon, user session).
 - `web/` — доски вакансий (`source.py` + чистые парсеры `parsers.py`). Только пути, открытые в
   robots.txt, User-Agent `jobber/1.1`. getmatch не добавлен: его `/api/` закрыт.
+  Доски компаний (`greenhouse`, `ashby`, `lever`): один запрос — одна компания, пустая или
+  закрытая доска не роняет источник.
 - `linkedin/` — только письма Job Alerts по IMAP в readonly. В сам LinkedIn не ходим.
 - `webboards/` — старая заглушка.
 

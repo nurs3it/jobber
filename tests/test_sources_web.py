@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import ssl
 import urllib.request
@@ -275,3 +276,118 @@ def test_imap_password_is_bound_to_host(monkeypatch):
         linkedin._fetch_mail({"imap_host": "imap.other.test"}, NOW)
     assert used == ["imap.other.test"]
     env_path().unlink()
+
+
+def test_company_board_parsers():
+    [gh] = parsers.greenhouse(json.dumps({"jobs": [{
+        "id": 1, "title": "Frontend Engineer", "company_name": "Ромашка",
+        "absolute_url": "https://example.test/1", "location": {"name": "Remote - EMEA"},
+        "first_published": "2026-12-01T10:00:00-05:00", "updated_at": "2026-12-20T10:00:00-05:00",
+        "content": "&lt;p&gt;React &amp;amp; TypeScript&lt;/p&gt;"}]}))
+    assert (gh.id, gh.company, gh.date.day) == ("1", "Ромашка", 1)
+    assert gh.text == "Location: Remote - EMEA\nReact & TypeScript"
+
+    ashby = parsers.ashby(json.dumps({"jobs": [
+        {"id": "a", "title": "Frontend Engineer", "location": "Europe", "isRemote": True,
+         "secondaryLocations": [{"location": "Asia"}], "isListed": True,
+         "publishedAt": "2026-12-01T10:00:00+00:00", "descriptionPlain": "React",
+         "jobUrl": "https://jobs.ashbyhq.com/romashka/a",
+         "compensation": {"compensationTierSummary": "$100K"}},
+        {"id": "b", "title": "Hidden", "isListed": False}]}))
+    assert [(j.id, j.company, j.salary) for j in ashby] == [("a", "romashka", "$100K")]
+    assert ashby[0].text.startswith("Location: Europe, Asia, remote\n")
+
+    [lever] = parsers.lever(json.dumps([{
+        "id": "l", "text": "Frontend Engineer", "createdAt": 1798000000000,
+        "hostedUrl": "https://jobs.lever.co/romashka/l", "workplaceType": "remote",
+        "categories": {"allLocations": ["Anywhere"]}, "descriptionPlain": "React",
+        "lists": [{"text": "Need", "content": "<li>CSS</li>"}],
+        "salaryRange": {"min": 1, "max": 2, "currency": "USD"}}]))
+    assert (lever.company, lever.salary, lever.date.year) == ("romashka", "1–2 USD", 2026)
+    assert lever.text.split("\n") == ["Location: Anywhere, remote", "React", "Need", "CSS"]
+
+
+def boards_source(answers, queries):
+    def fetch(url):
+        body = answers[url.split("/boards/")[1].split("/")[0]]
+        if isinstance(body, Exception):
+            raise body
+        return body
+
+    config = load_config()
+    config["sources"]["greenhouse"] = {"queries": queries}
+    return WebSource("greenhouse", config, fetcher=fetch)
+
+
+def test_one_dead_or_empty_board_does_not_stop_others():
+    good = json.dumps({"jobs": [{"id": 1, "title": "React dev"}]})
+    answers = {"dead": OSError("404"), "empty": '{"jobs": []}', "good": good}
+    assert [m.title for m in collect(boards_source(answers, list(answers)))] == ["React dev"]
+    with pytest.raises(ValueError, match="ни одна доска"):
+        collect(boards_source(answers, ["dead"]))
+
+
+def test_hackernews_reads_latest_hiring_thread():
+    urls = []
+
+    def fetch(url):
+        urls.append(url)
+        if "author_whoishiring" in url:
+            return json.dumps({"hits": [
+                {"objectID": "3", "title": "Ask HN: Who wants to be hired? (December 2026)"},
+                {"objectID": "2", "title": "Ask HN: Who is hiring? (December 2026)"},
+                {"objectID": "1", "title": "Ask HN: Who is hiring? (November 2026)"}]})
+        return json.dumps({"hits": [
+            {"objectID": "10", "parent_id": 2, "created_at_i": 1798000000,
+             "comment_text": "Ромашка | Frontend (React) | REMOTE<p>Пишите на почту"},
+            {"objectID": "11", "parent_id": 10, "created_at_i": 1798000000,
+             "comment_text": "ответ в ветке"}]})
+
+    [msg] = collect(WebSource("hackernews", load_config(), fetcher=fetch))
+    assert (msg.company, msg.title) == ("Ромашка", "Ромашка | Frontend (React) | REMOTE")
+    assert msg.link == "https://news.ycombinator.com/item?id=10" and "почту" in msg.text
+    assert "story_2" in urls[1] and len(urls) == 2
+
+
+WEB3_ROW = """<table><tr><th>Job</th></tr><tr data-jobid=7 class="job-row-grid table_row">
+<td><a href="{href}"><h2 class="job-title-truncate"> Frontend Engineer </h2></a>
+<a href="{href}"><h3> Ромашка </h3></a><span class=job-location-mobile>Remote</span></td>
+<td><time datetime="2026-12-29 18:12:51+07:00">15h</time></td>
+<td><p class="mb-0 text-salary">$63k - $90k</p></td>
+<td><span class="my-badge"><a href="/react-jobs">react</a></span></td></tr></table>"""
+
+
+def test_web3career_and_ycombinator():
+    [job] = parsers.web3career(WEB3_ROW.format(href="/frontend-engineer-romashka/7"))
+    assert (job.id, job.title, job.company, job.salary, job.tags) == (
+        "7", "Frontend Engineer", "Ромашка", "$63k - $90k", ["react"])
+    assert job.link == "https://web3.career/frontend-engineer-romashka/7" and job.date.day == 29
+    assert parsers.web3career(WEB3_ROW.format(href="//evil.test/7")) == []
+
+    page = {"props": {"jobPostings": [
+        {"id": 5, "title": "Full Stack ", "url": "/companies/romashka/jobs/x", "skills": ["React"],
+         "companyName": "Ромашка", "location": "Remote (US)", "salaryRange": "$100K",
+         "visa": "US citizen/visa only", "companyOneLiner": "Делаем"},
+        {"id": 6, "title": "Evil", "url": "//evil.test/x"}]}}
+    body = f'<div data-page="{html.escape(json.dumps(page))}"></div>'
+    [job] = parsers.ycombinator(body)
+    assert (job.id, job.title, job.salary, job.tags) == ("5", "Full Stack", "$100K", ["React"])
+    assert job.link == "https://www.ycombinator.com/companies/romashka/jobs/x"
+    assert "Remote (US)" in job.text and "US citizen/visa only" in job.text
+
+
+def test_source_depth_overrides_default(tmp_path):
+    """На доске компании вакансия месячной давности ещё открыта, а в чате уже нет."""
+    from service import collector
+    from storage.inbox import Inbox
+
+    old = (datetime.now(UTC) - timedelta(days=40)).isoformat()
+    board = json.dumps({"jobs": [{"id": 1, "title": "React dev", "first_published": old}]})
+    config = load_config()
+    config["filters"]["roles"] = ["React"]
+    for depth, count in ((None, 0), (90, 1)):
+        config["sources"]["greenhouse"] = {"queries": ["good"], "depth_days": depth}
+        source = WebSource("greenhouse", config, fetcher=lambda _url: board)
+        result = asyncio.run(collector.collect(config, only="greenhouse", sources=[source],
+                                               inbox=Inbox(tmp_path / f"{depth}.db")))
+        assert len(result["new"]) == count

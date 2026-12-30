@@ -22,7 +22,7 @@ from sources.web.parsers import Job
 
 log = logging.getLogger("jobber")
 USER_AGENT = "jobber/1.1"
-MAX_BYTES = 8 * 1024 * 1024
+MAX_BYTES = 16 * 1024 * 1024  # доски Cloudflare и OKX весят больше 9 МБ
 DELAY = 2.0  # между запросами к одному сайту, секунды
 MAX_PAGES = 5  # страниц на запрос, если выдача листается
 
@@ -36,11 +36,25 @@ SITES: dict[str, tuple[str, Callable]] = {
     "weworkremotely": ("https://weworkremotely.com/categories/{}.rss", parsers.weworkremotely),
     "remoteok": ("https://remoteok.com/api", parsers.remoteok),
     "remotive": ("https://remotive.com/api/remote-jobs?category={}&limit=50", parsers.remotive),
+    "greenhouse": ("https://boards-api.greenhouse.io/v1/boards/{}/jobs?content=true",
+                   parsers.greenhouse),
+    "ashby": ("https://api.ashbyhq.com/posting-api/job-board/{}?includeCompensation=true",
+              parsers.ashby),
+    "lever": ("https://api.lever.co/v0/postings/{}?mode=json", parsers.lever),
+    "hackernews": ("https://hn.algolia.com/api/v1/search_by_date"
+                   "?tags=story,author_whoishiring&hitsPerPage=10", parsers.hackernews),
+    "web3career": ("https://web3.career/{}+remote-jobs", parsers.web3career),
+    "ycombinator": ("https://www.ycombinator.com/jobs/role/{}/remote", parsers.ycombinator),
 }
+# Запрос — доска одной компании. Пустая или закрытая доска — обычное дело, а не сбой источника.
+BOARDS = {"greenhouse", "ashby", "lever"}
+HN_COMMENTS = ("https://hn.algolia.com/api/v1/search_by_date"
+               "?tags=comment,story_{}&hitsPerPage=1000")
 # Где в списке только карточка и текст надо брать со страницы вакансии.
 DETAILS: dict[str, Callable[[str], str]] = {
     "hirehi": parsers.hirehi_detail,
     "geekjob": parsers.geekjob_detail,
+    "web3career": parsers.geekjob_detail,  # тот же JSON-LD JobPosting
 }
 
 
@@ -117,6 +131,14 @@ class WebSource:
     async def _lists(self) -> AsyncIterator[list[Job]]:
         """Списки вакансий по запросам. С фильтром страны (himalayas) читаем все страницы:
         выдача короткая и отсортирована по дате не строго."""
+        if self.name in BOARDS:
+            async for jobs in self._boards():
+                yield jobs
+            return
+        if self.name == "hackernews":
+            story = parsers.hn_story(await self._get(SITES[self.name][0]))
+            yield parsers.hackernews(await self._get(HN_COMMENTS.format(story)), story)
+            return
         parse = SITES[self.name][1]
         country = self._cfg.get("country") if self.name == "himalayas" else None
         for url in self._urls():
@@ -130,6 +152,19 @@ class WebSource:
                 if not jobs:
                     raise ValueError("в ответе нет вакансий: возможно, сайт сменил разметку")
                 yield jobs
+
+    async def _boards(self) -> AsyncIterator[list[Job]]:
+        urls, failed = self._urls(), 0
+        for url in urls:
+            try:
+                jobs = SITES[self.name][1](await self._get(url))
+            except Exception as e:  # noqa: BLE001 — одна доска не останавливает остальные
+                failed += 1
+                log.warning("%s: доска не открылась: %s: %s", self.name, url, type(e).__name__)
+                continue
+            yield jobs
+        if urls and failed == len(urls):
+            raise ValueError("ни одна доска не открылась")
 
     async def search(self, query: str) -> AsyncIterator[RawMessage]:  # pragma: no cover
         raise NotImplementedError("поиск не поддерживается")

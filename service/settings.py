@@ -23,6 +23,10 @@ def _source(name: str, *extra: Field) -> list[Field]:
             Field(f"sources.{name}.interval_minutes", "интервал, минут", "int", 1, 1440), *extra]
 
 
+def _depth(name: str) -> Field:
+    return Field(f"sources.{name}.depth_days", "глубина, дней", "int", 1, 365)
+
+
 def _queries(name: str, label: str) -> Field:
     return Field(f"sources.{name}.queries", label, "lines")
 
@@ -88,6 +92,16 @@ SECTIONS: list[tuple[str, list[Field]]] = [
     ("We Work Remotely", _source("weworkremotely", _queries("weworkremotely", "категории RSS"))),
     ("Remote OK", _source("remoteok")),
     ("Remotive", _source("remotive", _queries("remotive", "категории"))),
+    ("Greenhouse (доски компаний)", _source(
+        "greenhouse", _queries("greenhouse", "адреса досок"), _depth("greenhouse"))),
+    ("Ashby (доски компаний)", _source(
+        "ashby", _queries("ashby", "адреса досок"), _depth("ashby"))),
+    ("Lever (доски компаний)", _source(
+        "lever", _queries("lever", "адреса досок"), _depth("lever"))),
+    ("Hacker News: Who is hiring", _source("hackernews", _depth("hackernews"))),
+    ("web3.career", _source(
+        "web3career", _queries("web3career", "разделы"), _depth("web3career"))),
+    ("Y Combinator", _source("ycombinator", _queries("ycombinator", "роли"))),
     ("LinkedIn (письма Job Alerts)", _source(
         "linkedin",
         Field("sources.linkedin.imap_host", "IMAP-сервер", "str"),
